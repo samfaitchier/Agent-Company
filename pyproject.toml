@@ -1,0 +1,18 @@
+[project]
+name = "agent-company"
+version = "0.1.0"
+description = "Socle logiciel d'une entreprise autonome multi-agents"
+requires-python = ">=3.13"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
