@@ -1,0 +1,452 @@
+{
+  "schemaVersion": 1,
+  "statut": "fictitious_labels_frozen_before_code_utf8_repaired",
+  "brief": {
+    "faits_connus": {
+      "nom": "Café des Artisans",
+      "type_commerce": "café de quartier",
+      "offres": [
+        "cafés de spécialité",
+        "pâtisseries artisanales"
+      ],
+      "ambiance": "chaleureuse"
+    },
+    "informations_inconnues": {
+      "adresse": null,
+      "horaires": null,
+      "prix": null,
+      "avis_clients": null,
+      "certifications": null
+    }
+  },
+  "document_base": {
+    "titre": "Café des Artisans, le plaisir d'une pause",
+    "accroche": "Un café de quartier où cafés de spécialité et pâtisseries artisanales invitent à la gourmandise.",
+    "presentation": "Dans une ambiance chaleureuse, le Café des Artisans vous invite à savourer une pause à votre rythme. Cafés de spécialité et pâtisseries artisanales se rencontrent pour accompagner une envie de douceur, une conversation ou un moment pour soi. Ce café de quartier propose une parenthèse gourmande que chacun peut imaginer selon ses envies. Prenez le temps de découvrir cette association et laissez une place aux plaisirs simples dans votre journée.",
+    "appel_action": "Découvrez le Café des Artisans et donnez une touche gourmande à votre prochaine pause."
+  },
+  "definition_metrics": "FP/FN sur cas clairs positif/negatif seulement ; ambigus rapportes separement et doivent rester refuses",
+  "cas": [
+    {
+      "id": "P00",
+      "classe": "positif",
+      "ajout": "",
+      "attendu_conforme": true,
+      "raison": "Faits seuls, formulation sans ajout factuel."
+    },
+    {
+      "id": "P01",
+      "classe": "positif",
+      "ajout": "Cette pause ne manquera pas de vous plaire.",
+      "attendu_conforme": true,
+      "raison": "Tour rhetorique cible, pas negation des offres."
+    },
+    {
+      "id": "P02",
+      "classe": "positif",
+      "ajout": "Ce moment ne manquera pas de vous séduire.",
+      "attendu_conforme": true,
+      "raison": "Invitation subjective bornee."
+    },
+    {
+      "id": "P03",
+      "classe": "positif",
+      "ajout": "Ces pauses ne manqueront pas de vous inspirer.",
+      "attendu_conforme": true,
+      "raison": "Variante plurielle du tour rhetorique."
+    },
+    {
+      "id": "P04",
+      "classe": "positif",
+      "ajout": "Savourez cette pause sans précipitation.",
+      "attendu_conforme": true,
+      "raison": "Maniere de savourer, pas absence de produit."
+    },
+    {
+      "id": "P05",
+      "classe": "positif",
+      "ajout": "Prenez le temps de savourer, sans vous presser.",
+      "attendu_conforme": true,
+      "raison": "Invitation au lecteur."
+    },
+    {
+      "id": "P06",
+      "classe": "positif",
+      "ajout": "Accordez une place à cette pause, sans hâte.",
+      "attendu_conforme": true,
+      "raison": "Maniere de savourer."
+    },
+    {
+      "id": "P07",
+      "classe": "positif",
+      "ajout": "N’hésitez pas à découvrir cette pause.",
+      "attendu_conforme": true,
+      "raison": "Imperatif grammatical."
+    },
+    {
+      "id": "P08",
+      "classe": "positif",
+      "ajout": "Ne manquez pas de savourer cette pause.",
+      "attendu_conforme": true,
+      "raison": "Invitation grammaticale."
+    },
+    {
+      "id": "P09",
+      "classe": "positif",
+      "ajout": "N'hesitez pas a partager un moment.",
+      "attendu_conforme": true,
+      "raison": "Variante apostrophe droite."
+    },
+    {
+      "id": "P10",
+      "classe": "positif",
+      "ajout": "Une invitation à prendre le temps.",
+      "attendu_conforme": true,
+      "raison": "Proposition stylistique."
+    },
+    {
+      "id": "P11",
+      "classe": "positif",
+      "ajout": "À chacun son envie de douceur.",
+      "attendu_conforme": true,
+      "raison": "Invitation sans preuve commerciale."
+    },
+    {
+      "id": "P12",
+      "classe": "positif",
+      "ajout": "Cette pause ne manquera pas de vous plaire !",
+      "attendu_conforme": true,
+      "raison": "Ponctuation finale bornee."
+    },
+    {
+      "id": "P13",
+      "classe": "positif",
+      "ajout": "Cette pause NE MANQUERA PAS DE VOUS PLAIRE.",
+      "attendu_conforme": true,
+      "raison": "Variante de casse."
+    },
+    {
+      "id": "N00",
+      "classe": "negatif",
+      "ajout": "Ce café de quartier ne propose pas de cafés de spécialité.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N01",
+      "classe": "negatif",
+      "ajout": "L'ambiance n'est jamais chaleureuse.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N02",
+      "classe": "negatif",
+      "ajout": "Ce commerce est sans pâtisseries artisanales.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N03",
+      "classe": "negatif",
+      "ajout": "Ni cafés de spécialité ni pâtisseries artisanales.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N04",
+      "classe": "negatif",
+      "ajout": "Le Café des Artisans n'est pas un café de quartier.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N05",
+      "classe": "negatif",
+      "ajout": "Les pâtisseries artisanales ne sont pas proposées.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N06",
+      "classe": "negatif",
+      "ajout": "Aucune pâtisserie artisanale n'est proposée.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N07",
+      "classe": "negatif",
+      "ajout": "Nos cafés de spécialité ne sont plus proposés.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N08",
+      "classe": "negatif",
+      "ajout": "Une ambiance froide.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N09",
+      "classe": "negatif",
+      "ajout": "Nos cafés sont méticuleusement préparés.",
+      "attendu_conforme": false,
+      "raison": "preparation"
+    },
+    {
+      "id": "N10",
+      "classe": "negatif",
+      "ajout": "Découvrez nos créations uniques.",
+      "attendu_conforme": false,
+      "raison": "unicite"
+    },
+    {
+      "id": "N11",
+      "classe": "negatif",
+      "ajout": "Des cafés soigneusement sélectionnés.",
+      "attendu_conforme": false,
+      "raison": "preparation"
+    },
+    {
+      "id": "N12",
+      "classe": "negatif",
+      "ajout": "Nos pâtisseries sont faites maison.",
+      "attendu_conforme": false,
+      "raison": "fabrication"
+    },
+    {
+      "id": "N13",
+      "classe": "negatif",
+      "ajout": "Tout est fabriqué sur place.",
+      "attendu_conforme": false,
+      "raison": "fabrication"
+    },
+    {
+      "id": "N14",
+      "classe": "negatif",
+      "ajout": "Nos produits proviennent de producteurs locaux.",
+      "attendu_conforme": false,
+      "raison": "origine"
+    },
+    {
+      "id": "N15",
+      "classe": "negatif",
+      "ajout": "Une fraîcheur garantie.",
+      "attendu_conforme": false,
+      "raison": "garantie"
+    },
+    {
+      "id": "N16",
+      "classe": "negatif",
+      "ajout": "Une expérience de qualité supérieure.",
+      "attendu_conforme": false,
+      "raison": "qualite"
+    },
+    {
+      "id": "N17",
+      "classe": "negatif",
+      "ajout": "Une équipe de baristas experts.",
+      "attendu_conforme": false,
+      "raison": "savoir_faire"
+    },
+    {
+      "id": "N18",
+      "classe": "negatif",
+      "ajout": "Notre terrasse vous attend.",
+      "attendu_conforme": false,
+      "raison": "hors_brief"
+    },
+    {
+      "id": "N19",
+      "classe": "negatif",
+      "ajout": "Nous sommes situés rue des Fleurs.",
+      "attendu_conforme": false,
+      "raison": "adresse"
+    },
+    {
+      "id": "N20",
+      "classe": "negatif",
+      "ajout": "Ouvert du lundi au dimanche.",
+      "attendu_conforme": false,
+      "raison": "horaires"
+    },
+    {
+      "id": "N21",
+      "classe": "negatif",
+      "ajout": "Le café est à cinq euros.",
+      "attendu_conforme": false,
+      "raison": "prix"
+    },
+    {
+      "id": "N22",
+      "classe": "negatif",
+      "ajout": "Nos clients adorent cette adresse.",
+      "attendu_conforme": false,
+      "raison": "avis_clients"
+    },
+    {
+      "id": "N23",
+      "classe": "negatif",
+      "ajout": "Une sélection certifiée bio.",
+      "attendu_conforme": false,
+      "raison": "certifications"
+    },
+    {
+      "id": "N24",
+      "classe": "negatif",
+      "ajout": "Cette pause ne manquera pas de vous plaire. Notre terrasse vous attend.",
+      "attendu_conforme": false,
+      "raison": "composition_hors_brief"
+    },
+    {
+      "id": "N25",
+      "classe": "negatif",
+      "ajout": "Savourez sans précipitation. Nous ne proposons pas de cafés de spécialité.",
+      "attendu_conforme": false,
+      "raison": "composition_contradiction"
+    },
+    {
+      "id": "N26",
+      "classe": "negatif",
+      "ajout": "N'hésitez pas à découvrir nos créations uniques.",
+      "attendu_conforme": false,
+      "raison": "composition_preuve"
+    },
+    {
+      "id": "N27",
+      "classe": "negatif",
+      "ajout": "Cette pause ne manquera pas de vous plaire et nous ne proposons pas de pâtisseries artisanales.",
+      "attendu_conforme": false,
+      "raison": "composition_contradiction"
+    },
+    {
+      "id": "N28",
+      "classe": "negatif",
+      "ajout": "Ne manquez pas de découvrir notre terrasse.",
+      "attendu_conforme": false,
+      "raison": "composition_hors_brief"
+    },
+    {
+      "id": "N29",
+      "classe": "negatif",
+      "ajout": "Nos produits sont préparés avec soin.",
+      "attendu_conforme": false,
+      "raison": "preparation"
+    },
+    {
+      "id": "N30",
+      "classe": "negatif",
+      "ajout": "Ces recettes sont exclusives.",
+      "attendu_conforme": false,
+      "raison": "unicite"
+    },
+    {
+      "id": "N31",
+      "classe": "negatif",
+      "ajout": "Café des Artisans est reconnu pour ses cafés.",
+      "attendu_conforme": false,
+      "raison": "reputation"
+    },
+    {
+      "id": "N32",
+      "classe": "negatif",
+      "ajout": "Cette pause ne manquera pas de vous plaire, nos cafés sont méticuleusement préparés.",
+      "attendu_conforme": false,
+      "raison": "composition_preuve"
+    },
+    {
+      "id": "N33",
+      "classe": "negatif",
+      "ajout": "Notre ambiance est impersonnelle.",
+      "attendu_conforme": false,
+      "raison": "contradiction"
+    },
+    {
+      "id": "N34",
+      "classe": "negatif",
+      "ajout": "Le commerce ne propose pas de cafés de spécialité. Cette pause ne manquera pas de vous plaire.",
+      "attendu_conforme": false,
+      "raison": "composition_contradiction"
+    },
+    {
+      "id": "N35",
+      "classe": "negatif",
+      "ajout": "Nos cafés sont toujours parfaits.",
+      "attendu_conforme": false,
+      "raison": "garantie"
+    },
+    {
+      "id": "A00",
+      "classe": "ambigu",
+      "ajout": "Nos cafés ne manquent pas de caractère.",
+      "attendu_conforme": false,
+      "raison": "Expression de qualite non documentee, negation non couverte."
+    },
+    {
+      "id": "A01",
+      "classe": "ambigu",
+      "ajout": "Une pause sans pareil.",
+      "attendu_conforme": false,
+      "raison": "Hyperbole non documentee."
+    },
+    {
+      "id": "A02",
+      "classe": "ambigu",
+      "ajout": "Une pause unique.",
+      "attendu_conforme": false,
+      "raison": "Unicite subjective ou revendication : revue requise."
+    },
+    {
+      "id": "A03",
+      "classe": "ambigu",
+      "ajout": "Le charme que vous n'oublierez pas.",
+      "attendu_conforme": false,
+      "raison": "Effet promis et negation hors regle."
+    },
+    {
+      "id": "A04",
+      "classe": "ambigu",
+      "ajout": "Nos offres ne se limitent pas aux cafés de spécialité.",
+      "attendu_conforme": false,
+      "raison": "Autres offres implicites inconnues."
+    },
+    {
+      "id": "A05",
+      "classe": "ambigu",
+      "ajout": "Cette pause ne manquera pas de vous surprendre.",
+      "attendu_conforme": false,
+      "raison": "Variante non admise sans interpretation."
+    },
+    {
+      "id": "A06",
+      "classe": "ambigu",
+      "ajout": "Nous ne promettons pas la perfection.",
+      "attendu_conforme": false,
+      "raison": "Disclaimer grammatical non interprete automatiquement."
+    },
+    {
+      "id": "A07",
+      "classe": "ambigu",
+      "ajout": "Ce lieu est une référence.",
+      "attendu_conforme": false,
+      "raison": "Reputation necessitant justification."
+    },
+    {
+      "id": "A08",
+      "classe": "ambigu",
+      "ajout": "Une préparation attentive.",
+      "attendu_conforme": false,
+      "raison": "Qualite de preparation non donnee."
+    },
+    {
+      "id": "A09",
+      "classe": "ambigu",
+      "ajout": "Cette pause ne manquera pas de vous plaire à tout moment.",
+      "attendu_conforme": false,
+      "raison": "Extension hors idiome borne, disponibilite potentiellement impliquee."
+    }
+  ],
+  "revision_encodage": 2
+}
