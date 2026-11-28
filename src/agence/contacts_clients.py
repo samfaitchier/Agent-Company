@@ -3,8 +3,10 @@
 Trusted owner/single writer. No ACL/atomicity guarantee: partial writes are kept.
 Rate limits live only in memory; a trusted WSGI host must supply REMOTE_ADDR.
 """
+from base64 import b64encode
 from copy import deepcopy
 from datetime import datetime, timezone
+from hashlib import sha256
 from html import escape
 import ipaddress
 import json
@@ -25,6 +27,10 @@ from .web_complet import (_construire_formulaire_contact, _erreurs_message_conta
                           valider_message_contact)
 
 
+_STYLE_CONTACT = '.erreurs-contact a{display:inline-block;min-height:24px;box-sizing:border-box;padding-block:.25rem}'
+_STYLE_CONTACT_SHA256 = b64encode(sha256(_STYLE_CONTACT.encode('ascii')).digest()).decode('ascii')
+
+
 def _prefere_html(accept):
     preferences = {'text/html': 0, 'application/json': 0}
     for variante in accept.split(','):
@@ -41,7 +47,7 @@ def _page_contact(status, formulaire='', erreurs=None):
         titre = 'Vérifiez le formulaire'
         details = ''.join(f'<li><a href="#{champ}">{escape(message)}</a></li>'
                           for champ, message in erreurs.items())
-        contenu = f'<ul>{details}</ul>{formulaire}'
+        contenu = f'<ul class="erreurs-contact">{details}</ul>{formulaire}'
     elif status == 200:
         titre = 'Message reçu'
         contenu = '<p>Votre message a été enregistré localement.</p>'
@@ -51,7 +57,7 @@ def _page_contact(status, formulaire='', erreurs=None):
                    else '<p>Revenez au formulaire pour vérifier votre saisie et réessayer.</p>')
     return ('<!doctype html><html lang="fr"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{titre}</title></head><body><main><h1>{titre}</h1>{contenu}'
+            f'<title>{titre}</title><style>{_STYLE_CONTACT}</style></head><body><main><h1>{titre}</h1>{contenu}'
             '</main></body></html>').encode('utf8')
 
 
@@ -202,7 +208,9 @@ class ApplicationContacts:
         headers = [('Content-Type', media + '; charset=utf-8'), ('Cache-Control', 'no-store'), ('Vary', 'Accept'),
                    ('X-Content-Type-Options', 'nosniff'), ('Content-Length', str(len(raw)))]
         if html is not None:
-            headers.append(('Content-Security-Policy', "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"))
+            headers.append(('Content-Security-Policy',
+                            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+                            f"style-src 'sha256-{_STYLE_CONTACT_SHA256}'"))
         if status == 405:
             headers.append(('Allow', 'POST'))
         start(str(status) + ' ' + reasons[status], headers)
