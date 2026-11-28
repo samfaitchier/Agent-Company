@@ -271,5 +271,43 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert submit_contact(f"http://{HOST}") == (200, first)
         assert [item["id"] for item in box.lister("site-fictif")] == [first["id"]]
         assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
+
+        revision = {**commande, "faits": [{**commande["faits"][0], "valeur": "Bouquets sur commande"}]}
+        assert dossier("modifier_brief", 3, {"commande": revision}, "client-a") == (400, {"erreur": "operation_refusee"})
+        status, revise = dossier("modifier_brief", 4, {"commande": revision}, "client-a")
+        assert status == 200 and revise["version"] == 5
+        assert revise["etat"] == "faits_a_valider" and revise["dossier"]["accords"] == {}
+        historique = revise["dossier"]["pieces"]["revision"]["archive"]
+        assert historique["version"] == 4 and historique["accords"] == valide["accords"]
+        assert all(path.read_bytes() == raw for path, raw in source_files.items())
+        assert telecharger()[0] == 409
+        assert telecharger(version=5)[0] == 400
+        assert flux("livrer", 2, {"livraison_id": "sans-accord", "archive": True}, version=5)[0] == 400
+        assert {entry.name for entry in deliveries.iterdir()} == {"final"}
+
+        assert dossier("valider_faits", 5, decision_faits)[0] == 400
+        nouvelle_decision = {"registre_sha256": revise["dossier"]["registre"]["registre_sha256"], "acceptee": True}
+        assert dossier("valider_faits", 5, nouvelle_decision)[0] == 200
+        nouvelle_offre = revision["faits"][0]["valeur"]
+        pages_revisees = [{**page, "blocs": [{"titre": "Offre déclarée", "texte": nouvelle_offre}]} for page in pages]
+        assert dossier("soumettre_contenus", 6, {"pages": pages_revisees})[0] == 200
+        assert dossier("valider_contenus", 7, {"pages_sha256": empreinte(pages), "acceptee": True})[0] == 400
+        status, valide_revision = dossier("valider_contenus", 7, {"pages_sha256": empreinte(pages_revisees), "acceptee": True})
+        assert status == 200
+        status, paquet_revise = flux("preparer", 0, version=8)
+        assert status == 200 and paquet_revise["paquet_sha256"] != pending["paquet_sha256"]
+        assert flux("decider", 1, decision, version=8)[0] == 400
+        assert flux("decider", 1, {**decision, "paquet_sha256": paquet_revise["paquet_sha256"]}, version=8)[0] == 200
+        status, livre_revise = flux("livrer", 2, {"livraison_id": "final-revise", "archive": True}, version=8)
+        assert status == 200 and livre_revise["archive_disponible"] is True
+        status, _, zip_revise = telecharger(version=8)
+        assert status == 200 and zip_revise != archive_bytes
+        attendu_revise = preparer_paquet_web(
+            construire_site_complet(valide_revision["dossier"]["brief"], pages_revisees, **config))
+        with ZipFile(BytesIO(zip_revise)) as archive:
+            assert {name: archive.read(name) for name in archive.namelist()} == attendu_revise["fichiers"]
+            assert nouvelle_offre.encode() in archive.read("accueil.html")
+        assert telecharger()[0] == 409
+        assert archive_path.read_bytes() == archive_bytes
     finally:
         portal.fermer()
