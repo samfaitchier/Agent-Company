@@ -1,0 +1,200 @@
+"""Interactive local portal backed by the unchanged persistent JSON API.
+
+The API enforces identity, roles, CSRF and monotonic expiry. Client memory is
+cleared on logout/401/pagehide, including pending-response generation guards.
+No listener, TLS, browser certification or external publication is provided.
+"""
+import threading
+from .contrats import ContratInvalide
+from .portail_http import ApplicationPortail, _authority
+
+HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agence — espace client local</title><link rel="stylesheet" href="/portail.css">
+<script src="/portail.js" defer></script></head><body>
+<a href="#principal">Aller au contenu</a><main id="principal"><h1>Espace client</h1>
+<p id="status" role="status" aria-live="polite" tabindex="-1">Connectez-vous pour préparer une commande.</p>
+<form id="login"><h2>Connexion</h2>
+<label for="id">Identifiant</label><input id="id" autocomplete="username" maxlength="48" required>
+<label for="secret">Secret</label><input id="secret" type="password" autocomplete="current-password" minlength="16" maxlength="128" required>
+<button>Se connecter</button></form>
+<section id="workspace" hidden><button id="logout" type="button">Se déconnecter</button>
+<form id="brief"><h2>Nouvelle commande</h2>
+<label for="new-id">Identifiant de commande</label><input id="new-id" maxlength="48" required>
+<label for="nom">Nom du commerce</label><input id="nom" maxlength="200" required>
+<label for="secteur">Secteur</label><input id="secteur" maxlength="200" required>
+<label for="objectif">Objectif</label><textarea id="objectif" maxlength="2000" required></textarea>
+<label for="pages">Pages : identifiants séparés par des virgules, 1 à 8</label><input id="pages" maxlength="400" required>
+<label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required></textarea>
+<label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required></textarea>
+<label for="exigences">Exigences : tableau JSON, 32 maximum</label><textarea id="exigences" maxlength="32768" required></textarea>
+<p>Déclarez explicitement les faits et leurs sources. Leur présence ne prouve pas leur véracité.</p>
+<button>Ouvrir la commande</button></form>
+<form id="load"><h2>Commande existante</h2>
+<label for="load-id">Identifiant</label><input id="load-id" maxlength="48" required>
+<label for="load-version">Version connue</label><input id="load-version" inputmode="numeric" maxlength="16" required>
+<button>Charger</button></form>
+<section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
+<p id="summary"></p><pre id="dossier"></pre></section>
+<form id="action"><h2>Décision ou action explicite</h2>
+<p>Aucune validation humaine n'est automatique. Examinez le dossier et ses empreintes avant une décision.
+Les droits sont contrôlés par le serveur ; certaines actions peuvent être refusées.</p>
+<label for="action-name">Action</label><select id="action-name">
+<option value="charger">Relire</option><option value="valider_faits">Décider des faits</option>
+<option value="soumettre_contenus">Soumettre les contenus</option><option value="valider_contenus">Décider des contenus</option>
+<option value="produire_site">Produire le site</option><option value="autoriser_livraison_locale">Autoriser la livraison locale historique</option>
+<option value="modifier_brief">Modifier le brief</option><option value="livrer_local">Livrer localement le site historique</option>
+<option value="signaler_incident">Signaler un incident</option><option value="resoudre_incident">Déclarer sa résolution</option>
+</select><label for="action-data">Données de l'action : objet JSON du contrat</label>
+<textarea id="action-data" maxlength="32768" required></textarea><button>Exécuter explicitement</button></form>
+</section></main><footer><p>Usage local : comptes et commandes persistants, sessions volatiles.
+Pas de service public, de TLS ni de certification finale. Aucune publication externe.
+Le flux web final dispose d'une approbation distincte ; il n'est pas raccordé à ce portail.</p></footer></body></html>'''
+
+CSS_PORTAIL = '''*{box-sizing:border-box}body{margin:1rem auto;max-width:56rem;padding:0 1rem;
+font:1rem/1.6 system-ui,sans-serif;color:#18202a;background:#fafbfc}form,section{margin:1.5rem 0}
+form{display:grid;gap:.5rem;border:1px solid #bbc5ce;padding:1rem;border-radius:.5rem}
+input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea{min-height:6rem}
+button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
+:focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
+@media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
+
+JS_PORTAIL = r'''(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const allowed = new Set(["charger","valider_faits","soumettre_contenus","valider_contenus",
+  "produire_site","autoriser_livraison_locale","modifier_brief","livrer_local","signaler_incident","resoudre_incident"]);
+let session = null, csrf = null, current = null, generation = 0, busy = false;
+const status = message => { $("status").textContent = message; };
+function clear() {
+  generation += 1; session = null; csrf = null; current = null; busy = false;
+  document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
+  $("summary").textContent = ""; $("dossier").textContent = "";
+  $("workspace").hidden = true; $("login").hidden = false;
+  status("Session locale fermée.");
+}
+function object(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
+function identifier(value) { if (!/^[a-z][a-z0-9_-]{0,47}$/.test(value)) throw Error(); return value; }
+function version(value) {
+  if (!/^[1-9][0-9]{0,15}$/.test(value)) throw Error();
+  const number = Number(value); if (!Number.isSafeInteger(number)) throw Error(); return number;
+}
+function editor(id, array) {
+  const text = $(id).value; if (text.length > 32768) throw Error();
+  const value = JSON.parse(text);
+  if (array ? !Array.isArray(value) || value.length > 32 : !object(value)) throw Error();
+  return value;
+}
+async function post(path, payload, epoch, auth = true, credentials = null) {
+  const headers = {"Content-Type":"application/json"};
+  const pair = credentials || {session, csrf};
+  if (auth) {
+    if (!pair.session || !pair.csrf) throw Error();
+    headers.Authorization = "Bearer " + pair.session; headers["X-CSRF-Token"] = pair.csrf;
+  }
+  const body = JSON.stringify(payload);
+  if (new TextEncoder().encode(body).length > 65536) throw Error();
+  const response = await fetch(path, {method: "POST", credentials: "omit", headers, body});
+  if (epoch !== generation) throw Error();
+  if (response.status === 401) { clear(); throw Error(); }
+  if (!response.ok) throw Error();
+  const text = await response.text();
+  if (epoch !== generation || text.length > 4194304) throw Error();
+  return JSON.parse(text);
+}
+function show(value) {
+  if (!object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
+      || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
+  current = {id:value.commande_id, version:value.version};
+  $("summary").textContent = "Commande " + current.id + " — version " + current.version + " — " + value.etat;
+  $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
+  $("load-id").value = current.id; $("load-version").value = String(current.version);
+}
+async function run(task) {
+  if (busy) return;
+  const epoch = generation; busy = true;
+  try { await task(epoch); if (epoch === generation) status("Opération locale réussie."); }
+  catch { if (epoch === generation) status("Opération refusée ou indisponible. Vérifiez le contrat et la version du dossier."); }
+  finally { if (epoch === generation) busy = false; }
+}
+$("login").addEventListener("submit", event => {
+  event.preventDefault(); const id = $("id").value, secret = $("secret").value; $("secret").value = "";
+  return run(async epoch => {
+    const data = await post("/api/connexion", {id, secret}, epoch, false);
+    if (!object(data) || !/^[A-Za-z0-9_-]{43}$/.test(data.session) || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf)) throw Error();
+    session = data.session; csrf = data.csrf; // Server monotonic expire_a is NOT a wall clock timestamp.
+    $("login").hidden = true; $("workspace").hidden = false;
+    $("faits").value = "[]"; $("sources").value = "[]"; $("exigences").value = "[]"; $("action-data").value = "{}";
+    $("new-id").focus();
+  });
+});
+$("logout").addEventListener("click", () => {
+  const captured = {session, csrf}; clear(); $("id").focus();
+  // Local state and personal DOM are cleared BEFORE awaiting this best-effort revocation.
+  if (captured.session) fetch("/api/deconnexion", {method: "POST", credentials: "omit",
+    headers: {"Content-Type":"application/json", Authorization:"Bearer " + captured.session,
+      "X-CSRF-Token":captured.csrf}, body:"{}"}).catch(() => {});
+});
+$("brief").addEventListener("submit", event => {
+  event.preventDefault(); return run(async epoch => {
+    const id = identifier($("new-id").value);
+    const pages = $("pages").value.split(",").map(value => identifier(value.trim()));
+    if (pages.length < 1 || pages.length > 8 || new Set(pages).size !== pages.length) throw Error();
+    const commande = {commande_id:id,commerce:{nom:$("nom").value,secteur:$("secteur").value},
+      objectif:$("objectif").value,pages,faits:editor("faits",true),sources:editor("sources",true),exigences:editor("exigences",true)};
+    show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch));
+  });
+});
+$("load").addEventListener("submit", event => {
+  event.preventDefault(); return run(async epoch => {
+    show(await post("/api/executer", {action:"charger",commande_id:identifier($("load-id").value),
+      version_attendue:version($("load-version").value),donnees:{}}, epoch));
+  });
+});
+$("action").addEventListener("submit", event => {
+  event.preventDefault(); return run(async epoch => {
+    const action = $("action-name").value;
+    if (!current || !allowed.has(action)) throw Error();
+    show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
+      donnees:editor("action-data",false)}, epoch));
+  });
+});
+window.addEventListener("pagehide", clear);
+})();'''
+
+
+class ApplicationPortailWeb:
+    def __init__(self, api, hote_autorise):
+        if type(api) is not ApplicationPortail:
+            raise ContratInvalide('api_invalide')
+        self._api, self._host = api, _authority(hote_autorise)
+        self._owner = threading.get_ident()
+
+    def __call__(self, environ, start_response):
+        if threading.get_ident() != self._owner:
+            raise ContratInvalide('thread_invalide')
+        headers = [('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
+                   ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'),
+                   ('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'")]
+        def response(status, raw, content_type='application/json; charset=utf-8', extra=()):
+            start_response(status, headers + [('Content-Type', content_type), ('Content-Length', str(len(raw)))] + list(extra))
+            return [] if environ.get('REQUEST_METHOD') == 'HEAD' else [raw]
+        try:
+            if _authority(environ.get('HTTP_HOST')) != self._host:
+                return response('400 Bad Request', b'{"erreur":"hote_interdit"}')
+        except ContratInvalide:
+            return response('400 Bad Request', b'{"erreur":"hote_interdit"}')
+        path = environ.get('PATH_INFO')
+        if type(path) is not str:
+            return response('400 Bad Request', b'{"erreur":"requete_invalide"}')
+        if path.startswith('/api/'):
+            return self._api(environ, start_response)
+        assets = {name: (HTML_PORTAIL, 'text/html; charset=utf-8') for name in ('/', '/connexion', '/portail')}
+        assets.update({'/portail.js': (JS_PORTAIL, 'application/javascript; charset=utf-8'), '/portail.css': (CSS_PORTAIL, 'text/css; charset=utf-8')})
+        if path not in assets:
+            return response('404 Not Found', b'{"erreur":"route_inconnue"}')
+        if environ.get('REQUEST_METHOD') not in ('GET', 'HEAD'):
+            return response('405 Method Not Allowed', b'{"erreur":"methode_interdite"}', extra=[('Allow', 'GET, HEAD')])
+        text, content_type = assets[path]
+        return response('200 OK', text.encode('utf8'), content_type)

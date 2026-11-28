@@ -1,0 +1,206 @@
+"""Parcours local dans le package officiel, avec données entièrement fictives."""
+from base64 import b64decode
+from importlib import import_module
+from io import BytesIO
+from pathlib import Path
+from urllib.parse import urlencode
+from zipfile import ZipFile
+import json
+
+import pytest
+
+from src.agence.api_locale import ClientAgenceLocal
+from src.agence.contacts_clients import ApplicationContacts, BoiteContacts, router_applications
+from src.agence.contrats import empreinte
+from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
+from src.agence.design import THEME_PAR_DEFAUT
+from src.agence.livraison_binaire import verifier_livraison_web
+from src.agence.orchestration import (
+    ouvrir_commande, soumettre_contenus, valider_contenus, valider_faits,
+)
+from src.agence.portail_flux import ApplicationFluxWeb, ServiceFluxPortail, router_flux
+from src.agence.portail_http import ApplicationPortail, PortailPersistant
+from src.agence.portail_web import ApplicationPortailWeb
+from src.agence.qualite_web import controler_paquet_final
+from src.agence.suivi import DepotDossiers
+from src.agence.web_complet import construire_site_complet, preparer_paquet_web
+
+
+HOST = "localhost:8080"
+PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQUDAAAACkAGE0Zn1yAAAAAElFTkSuQmCC")
+
+
+def request(app, path, *, method="POST", body=b"", content_type="application/json", **headers):
+    env = {
+        "PATH_INFO": path, "REQUEST_METHOD": method, "HTTP_HOST": HOST,
+        "HTTP_ORIGIN": f"http://{HOST}", "wsgi.url_scheme": "http",
+        "CONTENT_TYPE": content_type, "CONTENT_LENGTH": str(len(body)),
+        "wsgi.input": BytesIO(body), "REMOTE_ADDR": "127.0.0.1",
+    }
+    env.update(headers)
+    response = {}
+
+    def start(status, response_headers):
+        response.update(status=int(status.split()[0]), headers=dict(response_headers))
+
+    content = b"".join(app(env, start))
+    return response["status"], response["headers"], content
+
+
+def test_perimetre_des_imports_canoniques():
+    package = import_module("src.agence")
+    names = """
+        api_locale assets_site briefs contacts_clients contrats depot_flux_web design faits
+        livraison livraison_binaire maintenance medias orchestration orchestration_web portail
+        portail_flux portail_http portail_web publication qualite qualite_web sites
+        stockage_comptes suivi web_complet
+    """.split()
+    for name in names:
+        module = import_module(f"src.agence.{name}")
+        assert Path(module.__file__).parent == Path(package.__file__).parent
+
+
+@pytest.mark.parametrize("acceptee", [True, False], ids=["accord", "refus"])
+def test_commande_decision_et_livraison_locale(tmp_path, acceptee):
+    commande = {
+        "commande_id": "commande-fictive",
+        "commerce": {"nom": "Commerce fictif", "secteur": "fleuriste"},
+        "objectif": "Produire un site informatif local", "pages": ["accueil", "offres"],
+        "faits": [{"id": "offre", "cle": "offre", "valeur": "Fleurs de saison", "source_id": "brief"}],
+        "sources": [{"id": "brief", "reference": "Déclaration fictive", "sha256": "a" * 64}],
+        "exigences": ["Aucune publication externe"],
+    }
+    pages = [
+        {"id": name, "titre": name.capitalize(),
+         "blocs": [{"titre": "Offre déclarée", "texte": "Fleurs de saison"}]}
+        for name in commande["pages"]
+    ]
+    initial = ouvrir_commande(commande)
+    faits = valider_faits(initial, "operateur", initial["registre"]["registre_sha256"], True)
+    soumis = soumettre_contenus(faits, pages)
+    valide = valider_contenus(soumis, "editeur", empreinte(pages), True)
+    order = commande["commande_id"]
+
+    for name in ("sources", "flux", "livraisons", "comptes", "contacts"):
+        (tmp_path / name).mkdir()
+    sources = DepotDossiers(tmp_path / "sources")
+    for previous_version, dossier in enumerate((initial, faits, soumis, valide)):
+        sources.enregistrer(dossier, previous_version)
+    sources = DepotDossiers(tmp_path / "sources")
+    assert sources.charger(order) == valide
+    source_root = tmp_path / "sources"
+    source_files = {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()}
+    depot_flux = DepotFluxWeb(tmp_path / "flux")
+    deliveries = tmp_path / "livraisons"
+
+    config = {
+        "theme": dict(THEME_PAR_DEFAUT),
+        "placements": [{
+            "page_id": "accueil", "media_id": "photo", "contenu": PNG,
+            "texte_alternatif": "Image fictive",
+            "droits": {"titulaire": "Client fictif", "licence": "Déclaration fictive",
+                       "source": "Test local", "autorisation": True},
+        }],
+        "seo": {name: {"description": f"Description fictive {name}"} for name in commande["pages"]},
+        "contact": {"page_id": "accueil", "action": "/contact"},
+    }
+    package = preparer_paquet_web(construire_site_complet(valide["brief"], pages, **config))
+    quality = controler_paquet_final(package, config["contact"])
+    assert quality["conforme_statiquement"], quality["controles"]
+    assert b"Description fictive accueil" in package["fichiers"]["accueil.html"]
+    assert b'action="/contact"' in package["fichiers"]["accueil.html"]
+
+    api = ClientAgenceLocal(sources)
+    accounts = str(tmp_path / "comptes")
+    secret = "Phrase fictive pour le test local"
+    portal = PortailPersistant(api, accounts)
+    try:
+        portal.ajouter_compte("operateur", "operateur", secret, [])
+        portal.ajouter_compte("client-a", "client", secret, [order])
+        portal.ajouter_compte("client-b", "client", secret, [])
+    finally:
+        portal.fermer()
+    portal = PortailPersistant(api, accounts)
+    try:
+        auth = {role: portal.authentifier(role, secret)
+                for role in ("operateur", "client-a", "client-b")}
+        sdk = ClientFluxWebLocal(sources, depot_flux, deliveries)
+        service = ServiceFluxPortail(portal, sdk, {order: config})
+        website = ApplicationPortailWeb(ApplicationPortail(portal, HOST), HOST)
+        box = BoiteContacts(tmp_path / "contacts")
+        app = router_applications(
+            router_flux(website, ApplicationFluxWeb(service, HOST)),
+            ApplicationContacts(box, "site-fictif", HOST),
+        )
+
+        def flux(action, vf=None, data=None, *, actor="operateur", csrf=None, version=4):
+            credentials = auth[actor]
+            status, _, body = request(
+                app, "/api/flux",
+                body=json.dumps({
+                    "action": action, "commande_id": order, "version_dossier": version,
+                    "version_flux": vf, "donnees": data or {},
+                }).encode(),
+                HTTP_AUTHORIZATION=f"Bearer {credentials['session']}",
+                HTTP_X_CSRF_TOKEN=credentials["csrf"] if csrf is None else csrf,
+            )
+            return status, json.loads(body)
+
+        status, headers, home = request(app, "/", method="GET")
+        assert status == 200 and home and "Content-Security-Policy" in headers
+        assert request(app, "/", method="HEAD")[2] == b""
+        assert request(app, "/", method="GET", HTTP_HOST="test.invalid")[0] in (400, 403)
+        assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
+        assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})
+        assert not list((tmp_path / "flux").iterdir())
+        status, pending = flux("preparer", 0)
+        assert status == 200 and pending["paquet_sha256"] == empreinte(package["manifeste"])
+        assert flux("charger", actor="client-a", version=None) == (200, pending)
+        assert flux("charger", actor="client-b", version=None) == (400, {"erreur": "operation_refusee"})
+        decision = {"paquet_sha256": pending["paquet_sha256"], "avis_visuel": True, "acceptee": acceptee}
+        assert flux("decider", 1, decision, version=3) == (409, {"erreur": "conflit_version"})
+        assert flux("livrer", 1, {"livraison_id": "premature", "archive": True})[0] == 400
+        assert not list(deliveries.iterdir())
+        assert flux("charger", version=None) == (200, pending)
+        status, decided = flux("decider", 1, decision)
+        assert status == 200
+        if not acceptee:
+            assert decided["etat"] == "refuse"
+            assert flux("livrer", 2, {"livraison_id": "refuse", "archive": True})[0] == 400
+            assert flux("charger", version=None) == (200, decided)
+            assert not list(deliveries.iterdir())
+            assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
+            return
+        assert decided["etat"] == "pret_a_livrer"
+        status, delivered = flux("livrer", 2, {"livraison_id": "final", "archive": True})
+        assert status == 200 and delivered["etat"] == "livre_local"
+        assert delivered["publication_effectuee"] is False
+        assert not {"livraison", "repertoire", "contenu_b64"} & delivered.keys()
+        stored = depot_flux.charger(valide)
+        assert verifier_livraison_web(stored["livraison"], deliveries)
+        with ZipFile(deliveries / "final" / "site.zip") as archive:
+            assert set(archive.namelist()) == set(package["fichiers"])
+            assert archive.read("assets/photo.png") == PNG
+            assert archive.read("accueil.html") == package["fichiers"]["accueil.html"]
+
+        contact = urlencode({
+            "nom": "Personne fictive", "email": "test@example.invalid", "message": "Contact fictif",
+        }).encode()
+
+        def submit_contact(origin, body=contact):
+            status, _, response = request(
+                app, "/contact", body=body, content_type="application/x-www-form-urlencoded",
+                HTTP_ORIGIN=origin,
+            )
+            return status, json.loads(response)
+
+        assert submit_contact("http://test.invalid")[0] == 403
+        assert submit_contact(f"http://{HOST}", b"nom=Incomplet")[0] == 400
+        assert box.lister("site-fictif") == []
+        status, first = submit_contact(f"http://{HOST}")
+        assert status == 200 and first["envoi_externe_effectue"] is False
+        assert submit_contact(f"http://{HOST}") == (200, first)
+        assert [item["id"] for item in box.lister("site-fictif")] == [first["id"]]
+        assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
+    finally:
+        portal.fermer()
