@@ -6,6 +6,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from zipfile import ZipFile
 import json
+import os
+import shutil
 
 import pytest
 
@@ -60,8 +62,27 @@ def test_perimetre_des_imports_canoniques():
         assert Path(module.__file__).parent == Path(package.__file__).parent
 
 
+@pytest.fixture(params=[False, True], ids=["chemin-usuel", "chemin-long"])
+def racine_agence(tmp_path, request):
+    if not request.param:
+        yield tmp_path
+        return
+
+    racine = tmp_path / ("d" * max(1, 200 - len(str(tmp_path))))
+    racine.mkdir()
+    # The flux branch must cross the legacy Windows limit, even with a short basetemp.
+    assert len(str(racine / "flux" / "commande-fictive" / ("a" * 64))) > 260
+    try:
+        yield racine
+    finally:
+        if os.name == "nt":
+            racine = Path("\\\\?\\" + str(racine))
+        shutil.rmtree(racine)
+
+
 @pytest.mark.parametrize("acceptee", [True, False], ids=["accord", "refus"])
-def test_commande_decision_et_livraison_locale(tmp_path, acceptee):
+def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
+    tmp_path = racine_agence
     commande = {
         "commande_id": "commande-fictive",
         "commerce": {"nom": "Commerce fictif", "secteur": "fleuriste"},
@@ -168,6 +189,8 @@ def test_commande_decision_et_livraison_locale(tmp_path, acceptee):
             assert decided["etat"] == "refuse"
             assert flux("livrer", 2, {"livraison_id": "refuse", "archive": True})[0] == 400
             assert flux("charger", version=None) == (200, decided)
+            versions = DepotFluxWeb(tmp_path / "flux").lister_versions(valide)
+            assert [record["version_flux"] for record in versions] == [1, 2]
             assert not list(deliveries.iterdir())
             assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
             return
@@ -176,7 +199,7 @@ def test_commande_decision_et_livraison_locale(tmp_path, acceptee):
         assert status == 200 and delivered["etat"] == "livre_local"
         assert delivered["publication_effectuee"] is False
         assert not {"livraison", "repertoire", "contenu_b64"} & delivered.keys()
-        stored = depot_flux.charger(valide)
+        stored = DepotFluxWeb(tmp_path / "flux").charger(valide)
         assert verifier_livraison_web(stored["livraison"], deliveries)
         with ZipFile(deliveries / "final" / "site.zip") as archive:
             assert set(archive.namelist()) == set(package["fichiers"])

@@ -158,6 +158,9 @@ class DepotFluxWeb:
     def __init__(self, racine):
         self._owner = threading.get_ident()
         self._raw, self.racine = _root(racine)
+        # Use the extended namespace only after resolving the guarded local root.
+        # A full dossier hash can push even an ordinary root past MAX_PATH.
+        self._stockage = Path('\\\\?\\' + str(self.racine)) if os.name == 'nt' else self.racine
         self._scan()
 
     def _owner_only(self):
@@ -175,7 +178,7 @@ class DepotFluxWeb:
         """Inspect ALL bounded paths and leaves before reading any snapshot JSON."""
         self._guard_root()
         tree = {}
-        for command in _bounded_entries(self.racine, 256):
+        for command in _bounded_entries(self._stockage, 256):
             _kind(command, True)
             identifiant(command.name)  # Lowercase exact spelling prevents case aliases.
             branches = {}
@@ -273,7 +276,7 @@ class DepotFluxWeb:
             raise ContratInvalide('snapshot_trop_gros')
         # All semantic/tree/chain/capacity checks precede the first mkdir/write.
         self._guard_root()
-        command = self.racine / command_id
+        command = self._stockage / command_id
         if not command_exists:
             command.mkdir(exist_ok=False)
         _inspect(command)
