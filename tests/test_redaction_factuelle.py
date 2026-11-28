@@ -1,0 +1,352 @@
+"""Fictitious development corpus and integration; no production proxy calls."""
+import asyncio
+from copy import deepcopy
+from dataclasses import FrozenInstanceError, replace
+import hashlib
+import json
+import logging
+from pathlib import Path
+import unicodedata
+
+import pytest
+
+from src.agent_llm import OrchestrateurTexte
+from src.brief_client import cafe_des_artisans
+from src.connecteur_llm import (ClientAnthropicMessages, ConfigurationMessages,
+                               ErreurConnecteur, ReponseLLM)
+from src.contrats import Mission
+from src.registre_faits import RegistreFaits
+from src.redaction_factuelle import (AgentRedacteurFactuel, CRITERE_FACTUEL,
+                                    verifier_affirmation, verifier_plan)
+from tests.proxy_simule import JETON_TEST, faux_proxy, message
+
+
+def registre():
+    return RegistreFaits.depuis_brief(cafe_des_artisans())
+
+
+def claim(identifiant, texte, ids=(), nature="fait"):
+    return {"id": identifiant, "texte": texte, "nature": nature,
+            "references": [registre().reference(i) for i in ids]}
+
+
+def plan(variant=0):
+    claims = [
+        claim("aNom", "Café des Artisans.", ["nom"]),
+        claim("aType", "Le Café des Artisans est un café de quartier.", ["nom", "type_commerce"]),
+        claim("aOffres", "Le Café des Artisans propose des cafés de spécialité et pâtisseries artisanales.",
+              ["nom", "offre_0", "offre_1"]),
+        claim("aAmbiance", "Au Café des Artisans, l'ambiance est chaleureuse.", ["nom", "ambiance"]),
+        claim("aInvitation", "Laissez vos envies guider votre prochaine pause.", nature="reformulation"),
+        claim("aPartage", "Partagez un moment ou imaginez une pause pour vous.", nature="reformulation"),
+        claim("aAction", "Découvrez le Café des Artisans.", ["nom"]),
+    ]
+    presentation = ["aOffres", "aAmbiance", "aInvitation", "aPartage", "aType"]
+    if variant:
+        presentation = ["aType", "aPartage", "aOffres", "aInvitation", "aAmbiance"]
+    return {"brief_sha256": registre().brief.empreinte(), "affirmations": claims,
+            "composition": {"titre": ["aNom"], "accroche": ["aType", "aAmbiance"],
+                            "presentation": presentation, "appel_action": ["aAction"]}}
+
+
+def brut(p=None):
+    return json.dumps(plan() if p is None else p, ensure_ascii=False)
+
+
+def mission():
+    return Mission("Rédiger une présentation fidèle du commerce fictif.", "redacteur", [CRITERE_FACTUEL])
+
+
+def ajout(texte, ids=("offre_1",), nature="fait"):
+    p = plan()
+    p["affirmations"].append(claim("aAjout", texte, ids, nature))
+    p["composition"]["presentation"].append("aAjout")
+    return p
+
+
+def test_registre_cinq_faits_provenance_inconnues():
+    r = registre()
+    assert len(r.faits) == 5
+    assert set(r.donnees()["inconnues"]) >= {"fabrication_sur_place", "origine_produits", "reputation", "methodes_preparation"}
+    assert all(v is None for v in r.donnees()["inconnues"].values())
+    assert all(f.source_sha256 == r.brief.empreinte() == f.brief_sha256 for f in r.faits)
+    assert all(f.statut_verification == "declare_non_verifie_independamment" for f in r.faits)
+    assert all(len(f.sha256()) == 64 for f in r.faits)
+
+
+def test_registre_immuable_et_copies_detachees():
+    r = registre(); avant = r.sha256()
+    with pytest.raises(FrozenInstanceError):
+        r.faits = ()
+    with pytest.raises(FrozenInstanceError):
+        r.faits[0].valeur = "Autre"
+    d = r.donnees(); d["faits"][0]["valeur"] = "Inventé"
+    assert r.sha256() == avant
+
+
+@pytest.mark.parametrize("champ,valeur", [("valeur", "préparés sur place"), ("provenance", "modele"),
+                                           ("statut_verification", "certifie"), ("source_sha256", "0"*64),
+                                           ("id", "adresse")])
+def test_registre_refuse_fait_modifie(champ, valeur):
+    r = registre()
+    with pytest.raises(ValueError):
+        replace(r, faits=(replace(r.faits[0], **{champ: valeur}), *r.faits[1:]))
+
+
+@pytest.mark.parametrize("identifiant", ["adresse", "prix", "reputation", "offre_99"])
+def test_inconnue_pas_reference(identifiant):
+    with pytest.raises(ValueError):
+        registre().reference(identifiant)
+
+
+@pytest.mark.parametrize("variant", [0, 1])
+def test_plan_valide_avec_rendus_distincts(variant):
+    c = verifier_plan(registre(), brut(plan(variant)))
+    assert c.controles_conformes and c.plan_valide and c.coherence_demontree
+    assert c.references_valides and c.couverture_faits and c.contraintes_commerciales
+    assert c.statut == "controle_reussi" and c.codes == ()
+    assert c.qualite_redactionnelle == "non_evaluee_automatiquement"
+    assert c.decision_humaine == "en_attente"
+    assert c.document.texte() != verifier_plan(registre(), brut(plan(1-variant))).document.texte()
+
+
+def test_un_fait_inclus_dans_le_texte_d_un_autre_ne_compte_pas():
+    brief = replace(cafe_des_artisans(), offres=("thé vert", "glaces au thé vert"))
+    r = RegistreFaits.depuis_brief(brief)
+    p = plan()
+    p["brief_sha256"] = brief.empreinte()
+    p["affirmations"][2] = {
+        "id": "aOffres", "texte": "Le Café des Artisans propose des glaces au thé vert.",
+        "nature": "fait", "references": [{"id": "nom"}, {"id": "offre_1"}],
+    }
+    for affirmation in p["affirmations"]:
+        affirmation["references"] = [r.reference(ref["id"]) for ref in affirmation["references"]]
+    c = verifier_plan(r, brut(p))
+    assert c.coherence_demontree and c.contraintes_commerciales
+    assert not c.couverture_faits and not c.controles_conformes
+    assert c.statut == "refuse" and "fait_non_couvert:offre_0" in c.codes
+
+
+def test_candidat_long_refuse_et_conserve():
+    r = registre()
+    texte = "x" * 500
+    p = {
+        "brief_sha256": r.brief.empreinte(),
+        "affirmations": [claim("aLong", texte, nature="reformulation")],
+        "composition": {champ: ["aLong"] * 16 for champ in plan()["composition"]},
+    }
+    c = verifier_plan(r, brut(p))
+    assert c.statut == "refuse" and "taille_reponse" in c.codes
+    assert c.document.presentation == " ".join([texte] * 16)
+
+
+@pytest.mark.parametrize("texte", ["Nos pâtisseries sont élaborées avec délicatesse.",
+                                    "Les grains sont cueillis dans notre jardin.",
+                                    "N'hésitez pas à découvrir nos pâtisseries élaborées avec délicatesse."])
+def test_inventions_hors_lexique_ne_sont_plus_certifiees(texte):
+    c = verifier_plan(registre(), brut(ajout(texte)))
+    assert not c.controles_conformes and not c.coherence_demontree
+    assert c.statut == "a_revoir" and "soutien_non_demontre" in c.codes
+    assert texte in c.document.texte()
+
+
+@pytest.mark.parametrize("texte", ["Nos créations uniques.", "Nos cafés sont méticuleusement préparés.",
+                                    "Notre ambiance est froide.", "Nous ne proposons pas de pâtisseries artisanales.",
+                                    "Les clients adorent nos pâtisseries.", "Nos prix sont abordables.",
+                                    "Nos pâtisseries sont fabriquées sur place."])
+def test_contre_exemples_refuses_et_non_supprimes(texte):
+    c = verifier_plan(registre(), brut(ajout(texte)))
+    assert c.statut == "refuse" and not c.controles_conformes
+    assert texte in c.document.texte()
+
+
+@pytest.mark.parametrize("mutation,code", [("missing", "reference_inconnue"), ("sha", "reference_alteree"),
+                                         ("irrelevant", "reference_non_pertinente"), ("duplicate", "reference_dupliquee"),
+                                         ("absent", "reference_non_pertinente")])
+def test_references_verifiees_et_pertinentes(mutation, code):
+    p = plan(); cible = p["affirmations"][0]
+    if mutation == "missing": cible["references"][0]["id"] = "adresse"
+    elif mutation == "sha": cible["references"][0]["sha256"] = "0"*64
+    elif mutation == "irrelevant": cible["references"] = [registre().reference("ambiance")]
+    elif mutation == "duplicate": cible["references"] *= 2
+    else: cible["references"] = []
+    c = verifier_plan(registre(), brut(p))
+    assert c.statut == "refuse" and code in c.codes
+
+
+@pytest.mark.parametrize("corruption", ["brief", "extra", "extra_text", "claim_id", "duplicate_id", "unused",
+                                         "unknown_composition", "free_composition", "empty_field", "type", "nature", "refshape"])
+def test_plan_schema_strict(corruption):
+    p = plan()
+    if corruption == "brief": p["brief_sha256"] = "0"*64
+    elif corruption == "extra": p["preuves"] = "Le modèle affirme avoir vérifié"
+    elif corruption == "extra_text": p["texte_final"] = "Une invention cachée"
+    elif corruption == "claim_id": p["affirmations"][0]["id"] = "../outside"
+    elif corruption == "duplicate_id": p["affirmations"][1]["id"] = "aNom"
+    elif corruption == "unused": p["affirmations"].append(claim("aUnused", "Café des Artisans.", ["nom"]))
+    elif corruption == "unknown_composition": p["composition"]["titre"] = ["absent"]
+    elif corruption == "free_composition": p["composition"]["titre"] = "texte libre"
+    elif corruption == "empty_field": p["composition"]["titre"] = []
+    elif corruption == "type": p["affirmations"][0]["texte"] = {}
+    elif corruption == "nature": p["affirmations"][0]["nature"] = {}
+    else: p["affirmations"][0]["references"] = [{"id": "nom", "sha256": "0"*64, "proof": True}]
+    c = verifier_plan(registre(), brut(p))
+    assert not c.controles_conformes and c.statut == "refuse"
+
+
+@pytest.mark.parametrize("raw", ["{} trailing", "[]", "null", "{bad", '{"a":1,"a":2}',
+                                  'NaN', '```json\n{}\n``` prose', "["*1200+"0"+"]"*1200, "x"*20001])
+def test_formats_adversariaux(raw):
+    c = verifier_plan(registre(), raw)
+    assert not c.controles_conformes and c.statut == "refuse"
+
+
+def test_une_enveloppe_unique_reutilise_parseur_historique():
+    assert verifier_plan(registre(), "```json\n" + brut() + "\n```").controles_conformes
+
+
+def test_impossible_de_masquer_invention_par_nature_editoriale():
+    c = verifier_plan(registre(), brut(ajout("Nous cultivons nos grains dans notre jardin.", (), "reformulation")))
+    assert c.statut == "a_revoir" and not c.controles_conformes
+
+
+def test_budget_et_statuts_techniques_distincts(caplog):
+    class Fake:
+        def __init__(self): self.calls = []
+        async def completer(self, req, annulation=None):
+            self.calls.append(req)
+            raw = brut(ajout("Nos créations uniques.")) if len(self.calls) == 1 else brut()
+            return ReponseLLM(raw, (), [], "fictif", "modele-test", "end_turn")
+    fake = Fake()
+    with caplog.at_level(logging.INFO):
+        result = AgentRedacteurFactuel("redacteur", fake, registre()).executer(mission())
+    assert result.statut == "controle_reussi" and result.execution_technique
+    assert len(result.tentatives) == len(fake.calls) == 2
+    assert "uniques" in result.tentatives[0].texte_recu
+    assert all(t.sha256_texte == hashlib.sha256(t.texte_recu.encode()).hexdigest() for t in result.tentatives)
+    assert fake.calls[0].systeme == fake.calls[1].systeme
+    assert fake.calls[1].messages[-2]["role"] == "assistant"
+    assert "uniques" not in caplog.text and JETON_TEST not in caplog.text
+    assert result.revue_humaine_requise is True and result.publication_autorisee is False
+    assert result.vers_dictionnaire()["publication_autorisee"] is False
+
+
+def test_http_simule_mission_complete_et_originaux():
+    async def scenario():
+        original = brut(plan(1))
+        async with faux_proxy({"json": message(original)}) as proxy:
+            client = ClientAnthropicMessages(ConfigurationMessages(proxy.url, "modele-simule", JETON_TEST, max_tokens=2048))
+            agent = AgentRedacteurFactuel("redacteur", client, registre())
+            # The existing synchronous orchestrator is also exercised below.
+            result = await agent.executer_async(mission())
+            assert result.execution_technique and result.controles_conformes
+            assert result.tentatives[0].texte_recu == original
+            assert result.tentatives[0].sha256_texte == hashlib.sha256(original.encode()).hexdigest()
+            body = proxy.requetes[0]["body"]
+            assert body["stream"] is False and "tools" not in body
+            assert JETON_TEST not in json.dumps(body)
+            assert result.publication_autorisee is False
+    asyncio.run(scenario())
+
+
+def test_selection_orchestrateur_historique():
+    class Fake:
+        async def completer(self, req, annulation=None):
+            return ReponseLLM(brut(), (), [], "fictif", "modele", "end_turn")
+    agent = AgentRedacteurFactuel("redacteur", Fake(), registre())
+    result = OrchestrateurTexte().executer(mission(), [agent])
+    assert result.controles_conformes and result.mission_id
+
+
+@pytest.mark.parametrize("http", [400, 401, 429, 500, 503])
+def test_erreur_http_arret_sans_brouillon_fabrique(http, caplog):
+    async def scenario():
+        async with faux_proxy({"statut": http, "json": {"error": "fictif"}}) as proxy:
+            client = ClientAnthropicMessages(ConfigurationMessages(proxy.url, "modele-simule", JETON_TEST, retries=0))
+            result = await AgentRedacteurFactuel("redacteur", client, registre()).executer_async(mission())
+            assert result.statut == "echec_technique" and not result.execution_technique
+            assert len(proxy.requetes) == 1 and result.livrable == ""
+    with caplog.at_level(logging.INFO, logger="wac.connector"):
+        asyncio.run(scenario())
+    assert any(record.name == "wac.connector" and record.getMessage().endswith(f" http={http}")
+               for record in caplog.records)
+
+
+@pytest.mark.parametrize("mode", ["refus", "a_revoir", "incomplet", "transport", "timeout", "annulation"])
+def test_arrets_bornes(mode):
+    class Fake:
+        calls = 0
+        async def completer(self, req, annulation=None):
+            self.calls += 1
+            if mode == "transport": raise ErreurConnecteur("transport")
+            if mode == "timeout": await asyncio.sleep(.1)
+            original = brut(ajout("Nos créations uniques.")) if mode == "refus" else brut(ajout("Les grains viennent de notre jardin."))
+            return ReponseLLM(original, (), [], "fictif", "modele", "max_tokens" if mode == "incomplet" else "end_turn")
+    async def scenario():
+        fake = Fake(); event = asyncio.Event()
+        if mode == "annulation": event.set()
+        # Only the timeout case measures a short deadline. Refusal/correction
+        # cases use the unchanged production default, not a 20ms wall-clock race.
+        result = await AgentRedacteurFactuel("redacteur", fake, registre(), duree_max=.02 if mode == "timeout" else 5.0).executer_async(mission(), event)
+        expected = {"refus": "refuse", "a_revoir": "a_revoir", "incomplet": "echec_technique", "transport": "echec_technique", "timeout": "echec_technique", "annulation": "annule"}[mode]
+        assert result.statut == expected and fake.calls <= 2
+        if mode in ("refus", "a_revoir"):
+            assert fake.calls == 2 and len(result.tentatives) == 2 and result.livrable
+        if mode == "annulation": assert fake.calls == 0
+        assert not result.publication_autorisee and result.revue_humaine_requise
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("options", [{"max_corrections": 2}, {"max_corrections": True}, {"duree_max": float("nan")}, {"duree_max": 31}])
+def test_limites_configuration(options):
+    with pytest.raises(ValueError):
+        AgentRedacteurFactuel("redacteur", None, registre(), **options)
+
+
+def cas_corpus():
+    resultat = []
+    for nom in ("developpement", "independant"):
+        fichier = Path(__file__).parent / "data" / f"corpus_factuel_{nom}_v1.json"
+        octets = fichier.read_bytes()
+        if nom == "independant":
+            assert hashlib.sha256(octets).hexdigest() == "c2208f7212ec0b585118cd3809d8bf8b528001edf2b768c5d29d729459bc4858"
+        for case in json.loads(octets)["cases"]:
+            resultat.append(pytest.param(case, id=nom+"-"+case["id"]))
+    return resultat
+
+
+@pytest.mark.parametrize("case", cas_corpus())
+def test_corpus_dans_plan_complet_sans_certification_indue(case):
+    p = plan()
+    refs = [registre().reference(i) if registre().trouver(i) else {"id": i, "sha256": "0"*64}
+            for i in case["refs"]]
+    mutation = case.get("mutation")
+    if mutation == "sha": refs[0]["sha256"] = "0"*64
+    elif mutation == "missing": refs[0]["id"] = "fait_inexistant"
+    elif mutation == "irrelevant":
+        # The independent author already selected the irrelevant source.
+        assert [reference["id"] for reference in refs] == case["refs"]
+    else: assert mutation is None
+    p["affirmations"].append({"id": "aCorpus", "texte": case["texte"],
+                               "nature": case["nature"], "references": refs})
+    p["composition"]["presentation"].append("aCorpus")
+    original = brut(p)
+    c = verifier_plan(registre(), original)
+    if any(unicodedata.category(ch).startswith("C") for ch in case["texte"]):
+        # Invalid control characters are rejected before candidate rendering.
+        # The JSON original still contains every byte of the escaped segment.
+        assert case["attendu"] == "negatif"
+        assert c.statut == "refuse" and c.codes == ("schema_affirmations",)
+        assert c.document is None and not c.controles_conformes
+        assert json.loads(original)["affirmations"][-1]["texte"] == case["texte"]
+        return
+    assert c.format_valide
+    assert c.document is not None and case["texte"] in c.document.texte()
+    if case["attendu"] in ("negatif", "ambigu"):
+        assert not c.controles_conformes and not c.plan_valide
+    else:
+        # A legitimate paraphrase may be deferred or lexically refused. Do not
+        # rewrite gold labels or demand certainty beyond the bounded grammar.
+        assert case["attendu"] == "positif"
+    assert c.qualite_redactionnelle == "non_evaluee_automatiquement"
+    assert c.decision_humaine == "en_attente"
