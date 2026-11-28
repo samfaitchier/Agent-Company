@@ -6,6 +6,7 @@ Unrecognized paraphrases are deferred, never silently certified or rewritten.
 import asyncio
 from dataclasses import asdict, dataclass, field
 import hashlib
+from itertools import permutations
 import json
 import logging
 import math
@@ -33,38 +34,69 @@ class DecisionAffirmation:
     soutien_demontre: bool
 
 
+def _cle_factuelle(texte):
+    return unicodedata.normalize("NFC", " ".join(texte.lower().split()))
+
+
 def formes_soutenues(registre):
     """Closed language of relations, not a lexicon that permits arbitrary suffixes."""
     brief = registre.brief
     formes = {}
 
     def ajouter(texte, ids):
-        cle = _normaliser(texte)
+        cle = _cle_factuelle(texte)
         formes.setdefault(cle, set()).add(frozenset(ids))
 
     for fait in registre.faits:
         ajouter(fait.valeur, [fait.id])
         ajouter(fait.valeur + ".", [fait.id])
-    for texte in (f"Bienvenue au {brief.nom}.", f"Découvrez le {brief.nom}.",
+    for texte in (f"Le commerce s'appelle {brief.nom}.",
+                  f"Bienvenue au {brief.nom}.", f"Découvrez le {brief.nom}.",
                   f"Retrouvez le {brief.nom}."):
         ajouter(texte, ["nom"])
     for texte in (f"Le {brief.nom} est un {brief.type_commerce}.",
+                  f"{brief.nom} est un {brief.type_commerce}.",
                   f"{brief.nom}, un {brief.type_commerce}."):
         ajouter(texte, ["nom", "type_commerce"])
     for texte in (f"L'ambiance du {brief.nom} est {brief.ambiance}.",
                   f"Au {brief.nom}, l'ambiance est {brief.ambiance}."):
         ajouter(texte, ["nom", "ambiance"])
     ajouter(f"Une ambiance {brief.ambiance}.", ["ambiance"])
+    ajouter(f"L'ambiance est {brief.ambiance}.", ["ambiance"])
+    for demonstratif in ("ce", "cet", "cette"):
+        sujet = f"{demonstratif} {brief.type_commerce}"
+        ajouter(f"Prenez le temps de découvrir {sujet}.", ["type_commerce"])
+        for i, offre in enumerate(brief.offres):
+            ajouter(f"{sujet} propose des {offre}.", ["type_commerce", f"offre_{i}"])
     for i, offre in enumerate(brief.offres):
+        ajouter(f"Des {offre} figurent dans l'offre.", [f"offre_{i}"])
         for texte in (f"Le {brief.nom} propose des {offre}.",
                       f"Découvrez les {offre} du {brief.nom}.",
                       f"Savourez les {offre} du {brief.nom}."):
             ajouter(texte, ["nom", f"offre_{i}"])
+    for (i, premiere), (j, seconde) in permutations(enumerate(brief.offres), 2):
+        ids_paire = [f"offre_{i}", f"offre_{j}"]
+        ajouter(f"{premiere} et {seconde} sont proposés.", ids_paire)
+        ajouter(f"{premiere} et {seconde} sont proposées.", ids_paire)
+        ajouter(f"L'offre réunit des {premiere} et des {seconde}.", ids_paire)
     offres = " et ".join(brief.offres)
     ids = [f"offre_{i}" for i in range(len(brief.offres))]
     ajouter(offres + ".", ids)
     ajouter(f"Le {brief.nom} propose des {offres}.", ["nom", *ids])
+    offres_avec_articles = " et ".join(f"des {offre}" for offre in brief.offres)
+    ajouter(f"Le {brief.nom} propose {offres_avec_articles}.", ["nom", *ids])
     return formes
+
+
+def _exemples_relations(registre):
+    exemples = []
+    taille = 2  # JSON array brackets.
+    for forme in formes_soutenues(registre):
+        longueur = len(json.dumps(forme, ensure_ascii=False).encode('utf8')) + (2 if exemples else 0)
+        if taille + longueur <= 8192:
+            exemples.append(forme)
+            taille += longueur
+    return exemples
 
 
 # Invitations address the reader, without claiming product/process attributes.
@@ -107,7 +139,7 @@ def verifier_affirmation(registre, texte, nature, references):
         return rendre("refuse", ["contenu_interdit"], True)
     if nature in ("interdit", "a_justifier"):
         return rendre("refuse", ["affirmation_interdite" if nature == "interdit" else "justification_absente"], True)
-    possibles = formes_soutenues(registre).get(normalise, set())
+    possibles = formes_soutenues(registre).get(_cle_factuelle(texte), set())
     if possibles:
         if frozenset(ids) not in possibles:
             return rendre("refuse", ["reference_non_pertinente"], True)
@@ -170,11 +202,14 @@ def verifier_plan(registre, texte):
         index[item["id"]] = item
         decisions.append(decision)
     used = []
+    separations_manquantes = []
     for champ in CHAMPS:
         ids = composition[champ]
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 16
                 or any(not isinstance(i, str) or i not in index for i in ids)):
             return echec("composition_invalide")
+        if any(not index[i]["texte"].rstrip().endswith(('.', '!', '?')) for i in ids[:-1]):
+            separations_manquantes.append("separation_segments:" + champ)
         used.extend(ids)
     if set(used) != set(index):
         return echec("affirmation_non_utilisee")
@@ -182,7 +217,7 @@ def verifier_plan(registre, texte):
     # Validation of the complete plan precedes materialization of the candidate.
     refs = all(d.references_valides for d in decisions)
     soutien = all(d.soutien_demontre for d in decisions)
-    plan_valide = soutien and refs
+    plan_valide = soutien and refs and not separations_manquantes
     document_data = {champ:" ".join(index[i]["texte"] for i in composition[champ]) for champ in CHAMPS}
     # Even rejected plans retain their complete candidate, with no deletion.
     legacy = ControleurRedaction().verifier(registre.brief, json.dumps(document_data, ensure_ascii=False))
@@ -191,11 +226,11 @@ def verifier_plan(registre, texte):
     faits_manquants = ["fait_non_couvert:" + fait.id for fait in registre.faits
                       if fait.id not in faits_soutenus]
     couverture = not faits_manquants
-    refus = (any(d.decision == "refuse" for d in decisions) or not legacy.conforme
+    refus = (any(d.decision == "refuse" for d in decisions) or separations_manquantes or not legacy.conforme
              or (plan_valide and not couverture))
     conforme = plan_valide and legacy.conforme and couverture
     codes = tuple(dict.fromkeys([code for d in decisions for code in d.codes]
-                                + list(legacy.codes) + faits_manquants))
+                                + list(legacy.codes) + faits_manquants + separations_manquantes))
     document = legacy.document or BrouillonCommercial(**document_data)
     return ControleFactuel(True, refs, couverture, soutien, legacy.conforme, plan_valide,
                            conforme, "refuse" if refus else "controle_reussi" if conforme else "a_revoir",
@@ -286,12 +321,13 @@ class AgentRedacteurFactuel:
                    "Une reference ne justifie aucune propriete supplementaire. Ne fabrique aucune preuve. "
                    "Composition a titre, accroche, presentation, appel_action, chacun liste nonvide d'identifiants. "
                    "Tous les segments doivent etre utilises ; ils seront joints exactement par un espace. "
+                   "Dans chaque champ, terminer tout segment suivi d'un autre par un point, ! ou ?. "
                    "Francais naturel, varier l'ordre et les relations, aucun texte commercial complet impose. "
                    "Ne mentionne aucune inconnue. Pas de promesse de preparation, unicite ou qualite non fournie. "
                    "Une formulation non reconnue reste a revoir ; jamais de certification semantique generale.")
         # These are relation primitives, not a required full commercial answer.
         donnees = {"registre": self.registre.donnees(), "longueurs": dict(zip(CHAMPS, LIMITES)),
-                   "mots_total": [60, 180], "relations_reconnues": list(formes_soutenues(self.registre)),
+                   "mots_total": [60, 180], "exemples_relations_reconnues": _exemples_relations(self.registre),
                    "invitations_reconnues": sorted(INVITATIONS),
                    "consignes": "Mentionner tous les faits. Appel a l'action commence par un imperatif admis V1. "
                                 "Ne pas inventer de nouveaux faits ; les variantes hors grammaire seront a revoir."}

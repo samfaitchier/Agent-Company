@@ -42,6 +42,9 @@ a_justifier, interdit, non_verifiable. Identifiants uniques, 1 à32segments de
 500caractères maximum, composition exacte et exhaustive en quatre champs ; pas
 de texte libre supplémentaire. Répéter un segment dans plusieurs champs est
 permis, sans pouvoir contourner les limites éditoriales.
+Dans un champ, chaque segment suivi d’un autre se termine par un point, un point
+d’interrogation ou un point d’exclamation. Le contrôle refuse une juxtaposition
+qui formerait une expression absente des segments validés.
 
 Le programme vérifie le plan et ses références avant le rendu. Les segments sont
 assemblés exactement par un espace ; aucune assertion n'est retirée, corrigée ou
@@ -51,8 +54,10 @@ exacts restent dans `texte_recu`, même si le format interdit tout assemblage.
 ## Soutien borné, pas d'implication sémantique universelle
 
 La grammaire reconnaît des valeurs exactes, des relations explicites nom/type,
-nom/ambiance, nom/offres et quelques invitations sans attribut commercial. La
-casse, les accents et les espaces sont normalisés pour comparaison seulement.
+nom/ambiance, nom/offres et quelques invitations sans attribut commercial. Les
+formes restent fermées et sont construites à partir des valeurs exactes du brief.
+La comparaison factuelle normalise la casse, les espaces et les encodages Unicode
+équivalents. Les accents distinctifs sont conservés.
 Les références exigées sont l'ensemble exact des faits soutenant la relation.
 Référence inexistante, SHA altéré, doublon ou référence non pertinente : refus.
 Une référence authentique ne rend jamais vraie une propriété ajoutée.
@@ -71,6 +76,8 @@ Plusieurs compositions et formulations sont possibles ; aucun texte final exact
 n'est exigé du modèle. La variété automatiquement reconnue demeure restreinte :
 des paraphrases parfaitement licites peuvent être différées. Le système n'est
 pas un rédacteur libre dont toute la sémantique serait démontrée automatiquement.
+La demande au modèle contient des exemples de relations de taille bornée, issus
+de la grammaire complète utilisée pour le contrôle.
 
 ## Résultats et budgets
 

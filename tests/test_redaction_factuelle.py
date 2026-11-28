@@ -11,7 +11,7 @@ import unicodedata
 import pytest
 
 from src.agent_llm import OrchestrateurTexte
-from src.brief_client import cafe_des_artisans
+from src.brief_client import BriefClient, cafe_des_artisans
 from src.connecteur_llm import (ClientAnthropicMessages, ConfigurationMessages,
                                ErreurConnecteur, ReponseLLM)
 from src.contrats import Mission
@@ -108,6 +108,73 @@ def test_plan_valide_avec_rendus_distincts(variant):
     assert c.qualite_redactionnelle == "non_evaluee_automatiquement"
     assert c.decision_humaine == "en_attente"
     assert c.document.texte() != verifier_plan(registre(), brut(plan(1-variant))).document.texte()
+
+
+@pytest.mark.parametrize("texte,ids", [
+    ("Le commerce s'appelle Cycle Urbain.", ["nom"]),
+    ("Cycle Urbain est un magasin de vélos.", ["nom", "type_commerce"]),
+    ("Des réglages de freins figurent dans l'offre.", ["offre_0"]),
+    ("L'ambiance est calme.", ["ambiance"]),
+    ("Ce magasin de vélos propose des réglages de freins.", ["type_commerce", "offre_0"]),
+    ("Réglages de freins et révisions de roues sont proposés.", ["offre_0", "offre_1"]),
+    ("L'offre réunit des révisions de roues et des réglages de freins.", ["offre_1", "offre_0"]),
+    ("Le Cycle Urbain propose des réglages de freins et des révisions de roues.",
+     ["nom", "offre_0", "offre_1"]),
+    ("Prenez le temps de découvrir ce magasin de vélos.", ["type_commerce"]),
+])
+def test_variantes_fermees_exigent_les_faits_exacts(texte, ids):
+    r = RegistreFaits.depuis_brief(BriefClient("Cycle Urbain", "magasin de vélos",
+                                             ("réglages de freins", "révisions de roues"), "calme"))
+    refs = [r.reference(i) for i in ids]
+    assert verifier_affirmation(r, texte, "reformulation", refs).soutien_demontre
+    assert not verifier_affirmation(r, texte, "reformulation", refs[:-1]).soutien_demontre
+    assert not verifier_affirmation(r, texte[:-1] + " avec une remise garantie.", "reformulation", refs).soutien_demontre
+
+
+@pytest.mark.parametrize("texte", ["Des pâtés figurent dans l'offre.", "Des pates figurent dans l'offre."])
+def test_les_accents_distinctifs_ne_sont_pas_effaces(texte):
+    brief = replace(cafe_des_artisans(), offres=("pâtes", "pâtisseries artisanales"))
+    r = RegistreFaits.depuis_brief(brief)
+    refs = [r.reference("offre_0")]
+    assert not verifier_affirmation(r, texte, "fait", refs).soutien_demontre
+    equivalent = unicodedata.normalize("NFD", "Des pâtes figurent dans l'offre.")
+    assert verifier_affirmation(r, equivalent, "fait", refs).soutien_demontre
+
+
+def test_des_segments_soutenus_ne_forment_pas_une_nouvelle_affirmation():
+    brief = replace(cafe_des_artisans(), type_commerce="boulangerie", ambiance="familiale")
+    r = RegistreFaits.depuis_brief(brief)
+    p = plan()
+    p["brief_sha256"] = brief.empreinte()
+    for claim in p["affirmations"]:
+        claim["texte"] = claim["texte"].replace("un café de quartier", "un boulangerie").replace("chaleureuse", "familiale")
+        claim["references"] = [r.reference(ref["id"]) for ref in claim["references"]]
+    p["affirmations"].extend([
+        {"id": "aCommerceNu", "texte": "boulangerie", "nature": "fait", "references": [r.reference("type_commerce")]},
+        {"id": "aAmbianceNue", "texte": "familiale", "nature": "fait", "references": [r.reference("ambiance")]},
+    ])
+    p["composition"]["titre"] = ["aCommerceNu", "aAmbianceNue", "aNom"]
+    c = verifier_plan(r, brut(p))
+    assert c.contraintes_commerciales
+    assert c.document.titre == "boulangerie familiale Café des Artisans."
+    assert not c.controles_conformes and "separation_segments:titre" in c.codes
+
+
+def test_un_brief_long_peut_atteindre_le_simulateur():
+    r = RegistreFaits.depuis_brief(BriefClient("🟣" * 150, "🔺" * 150,
+        tuple(char * 150 for char in "🔵🔴🟢🟡🟠"), "🔸" * 150))
+
+    async def scenario():
+        async with faux_proxy({"json": message("{}")}) as proxy:
+            client = ClientAnthropicMessages(ConfigurationMessages(proxy.url, "modele-simule", JETON_TEST))
+            result = await AgentRedacteurFactuel("redacteur", client, r, max_corrections=0).executer_async(mission())
+            assert result.execution_technique and result.statut == "refuse"
+            assert len(proxy.requetes) == 1
+            assert len(proxy.requetes[0]["raw"]) < ClientAnthropicMessages.MAX_REQUEST
+            donnees = json.loads(proxy.requetes[0]["body"]["messages"][0]["content"])
+            exemples = json.dumps(donnees["exemples_relations_reconnues"], ensure_ascii=False)
+            assert len(exemples.encode("utf8")) <= 8192
+    asyncio.run(scenario())
 
 
 def test_un_fait_inclus_dans_le_texte_d_un_autre_ne_compte_pas():
