@@ -17,9 +17,6 @@ from src.agence.contrats import empreinte
 from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
 from src.agence.design import THEME_PAR_DEFAUT
 from src.agence.livraison_binaire import verifier_livraison_web
-from src.agence.orchestration import (
-    ouvrir_commande, soumettre_contenus, valider_contenus, valider_faits,
-)
 from src.agence.portail_flux import ApplicationFluxWeb, ServiceFluxPortail, router_flux
 from src.agence.portail_http import ApplicationPortail, PortailPersistant
 from src.agence.portail_web import ApplicationPortailWeb
@@ -96,21 +93,12 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
          "blocs": [{"titre": "Offre déclarée", "texte": "Fleurs de saison"}]}
         for name in commande["pages"]
     ]
-    initial = ouvrir_commande(commande)
-    faits = valider_faits(initial, "operateur", initial["registre"]["registre_sha256"], True)
-    soumis = soumettre_contenus(faits, pages)
-    valide = valider_contenus(soumis, "editeur", empreinte(pages), True)
     order = commande["commande_id"]
 
     for name in ("sources", "flux", "livraisons", "comptes", "contacts"):
         (tmp_path / name).mkdir()
     sources = DepotDossiers(tmp_path / "sources")
-    for previous_version, dossier in enumerate((initial, faits, soumis, valide)):
-        sources.enregistrer(dossier, previous_version)
-    sources = DepotDossiers(tmp_path / "sources")
-    assert sources.charger(order) == valide
     source_root = tmp_path / "sources"
-    source_files = {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()}
     depot_flux = DepotFluxWeb(tmp_path / "flux")
     deliveries = tmp_path / "livraisons"
 
@@ -125,26 +113,18 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         "seo": {name: {"description": f"Description fictive {name}"} for name in commande["pages"]},
         "contact": {"page_id": "accueil", "action": "/contact"},
     }
-    package = preparer_paquet_web(construire_site_complet(valide["brief"], pages, **config))
-    quality = controler_paquet_final(package, config["contact"])
-    assert quality["conforme_statiquement"], quality["controles"]
-    assert b"Description fictive accueil" in package["fichiers"]["accueil.html"]
-    assert b'action="/contact"' in package["fichiers"]["accueil.html"]
-
     api = ClientAgenceLocal(sources)
     accounts = str(tmp_path / "comptes")
     secret = "Phrase fictive pour le test local"
     portal = PortailPersistant(api, accounts)
     try:
         portal.ajouter_compte("operateur", "operateur", secret, [])
-        portal.ajouter_compte("client-a", "client", secret, [order])
+        portal.ajouter_compte("client-a", "client", secret, [])
         portal.ajouter_compte("client-b", "client", secret, [])
     finally:
         portal.fermer()
     portal = PortailPersistant(api, accounts)
     try:
-        auth = {role: portal.authentifier(role, secret)
-                for role in ("operateur", "client-a", "client-b")}
         sdk = ClientFluxWebLocal(sources, depot_flux, deliveries)
         service = ServiceFluxPortail(portal, sdk, {order: config})
         website = ApplicationPortailWeb(ApplicationPortail(portal, HOST), HOST)
@@ -154,23 +134,60 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
             ApplicationContacts(box, "site-fictif", HOST),
         )
 
-        def flux(action, vf=None, data=None, *, actor="operateur", csrf=None, version=4):
+        auth = {}
+        for actor in ("operateur", "client-a", "client-b"):
+            status, _, response = request(app, "/api/connexion", body=json.dumps({
+                "id": actor, "secret": secret,
+            }).encode())
+            assert status == 200
+            auth[actor] = json.loads(response)
+
+        def appel(path, payload, actor, csrf=None):
             credentials = auth[actor]
-            status, _, body = request(
-                app, "/api/flux",
-                body=json.dumps({
-                    "action": action, "commande_id": order, "version_dossier": version,
-                    "version_flux": vf, "donnees": data or {},
-                }).encode(),
+            status, _, response = request(
+                app, path, body=json.dumps(payload).encode(),
                 HTTP_AUTHORIZATION=f"Bearer {credentials['session']}",
                 HTTP_X_CSRF_TOKEN=credentials["csrf"] if csrf is None else csrf,
             )
-            return status, json.loads(body)
+            return status, json.loads(response)
+
+        def dossier(action, version, data, actor="operateur"):
+            return appel("/api/executer", {"action": action, "commande_id": order,
+                         "version_attendue": version, "donnees": data}, actor)
+
+        def flux(action, vf=None, data=None, *, actor="operateur", csrf=None, version=4):
+            return appel("/api/flux", {"action": action, "commande_id": order,
+                         "version_dossier": version, "version_flux": vf, "donnees": data or {}}, actor, csrf)
 
         status, headers, home = request(app, "/", method="GET")
         assert status == 200 and home and "Content-Security-Policy" in headers
         assert request(app, "/", method="HEAD")[2] == b""
         assert request(app, "/", method="GET", HTTP_HOST="test.invalid")[0] in (400, 403)
+
+        incomplete = {**commande, "commerce": {"nom": "", "secteur": "fleuriste"}}
+        assert dossier("ouvrir", 0, incomplete, "client-a")[0] == 400
+        assert not list(source_root.iterdir())
+        status, initial = dossier("ouvrir", 0, commande, "client-a")
+        assert status == 200 and initial["version"] == 1
+        decision_faits = {"registre_sha256": initial["dossier"]["registre"]["registre_sha256"],
+                          "acceptee": True}
+        assert dossier("valider_faits", 1, {**decision_faits, "auteur": "operateur"}, "client-a")[0] == 401
+        assert dossier("charger", 1, {}, "client-b")[0] == 401
+        assert dossier("valider_faits", 1, decision_faits)[0] == 200
+        assert dossier("soumettre_contenus", 2, {"pages": pages})[0] == 200
+        status, validation = dossier("valider_contenus", 3, {"pages_sha256": empreinte(pages), "acceptee": True})
+        assert status == 200 and validation["version"] == 4
+        assert dossier("charger", 4, {}, "client-a") == (200, validation)
+        valide = validation["dossier"]
+        assert DepotDossiers(source_root).charger(order) == valide
+        source_files = {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()}
+
+        package = preparer_paquet_web(construire_site_complet(valide["brief"], pages, **config))
+        quality = controler_paquet_final(package, config["contact"])
+        assert quality["conforme_statiquement"], quality["controles"]
+        assert b"Description fictive accueil" in package["fichiers"]["accueil.html"]
+        assert b'action="/contact"' in package["fichiers"]["accueil.html"]
+
         assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})
         assert not list((tmp_path / "flux").iterdir())
@@ -202,9 +219,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         stored = DepotFluxWeb(tmp_path / "flux").charger(valide)
         assert verifier_livraison_web(stored["livraison"], deliveries)
         with ZipFile(deliveries / "final" / "site.zip") as archive:
-            assert set(archive.namelist()) == set(package["fichiers"])
-            assert archive.read("assets/photo.png") == PNG
-            assert archive.read("accueil.html") == package["fichiers"]["accueil.html"]
+            assert {name: archive.read(name) for name in archive.namelist()} == package["fichiers"]
 
         contact = urlencode({
             "nom": "Personne fictive", "email": "test@example.invalid", "message": "Contact fictif",
