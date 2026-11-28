@@ -159,6 +159,17 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
             return appel("/api/flux", {"action": action, "commande_id": order,
                          "version_dossier": version, "version_flux": vf, "donnees": data or {}}, actor, csrf)
 
+        def telecharger(*, actor="client-a", csrf=None, version=4, vf=3):
+            headers = {}
+            if actor:
+                credentials = auth[actor]
+                headers = {"HTTP_AUTHORIZATION": f"Bearer {credentials['session']}",
+                           "HTTP_X_CSRF_TOKEN": csrf if csrf is not None else credentials["csrf"]}
+            return request(app, "/api/flux", body=json.dumps({
+                "action": "telecharger", "commande_id": order, "version_dossier": version,
+                "version_flux": vf, "donnees": {},
+            }).encode(), **headers)
+
         status, headers, home = request(app, "/", method="GET")
         assert status == 200 and home and "Content-Security-Policy" in headers
         assert request(app, "/", method="HEAD")[2] == b""
@@ -193,6 +204,8 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert not list((tmp_path / "flux").iterdir())
         status, pending = flux("preparer", 0)
         assert status == 200 and pending["paquet_sha256"] == empreinte(package["manifeste"])
+        assert "archive_disponible" not in pending
+        assert telecharger(vf=1)[0] == 400
         assert flux("charger", actor="client-a", version=None) == (200, pending)
         assert flux("charger", actor="client-b", version=None) == (400, {"erreur": "operation_refusee"})
         decision = {"paquet_sha256": pending["paquet_sha256"], "avis_visuel": True, "acceptee": acceptee}
@@ -204,6 +217,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert status == 200
         if not acceptee:
             assert decided["etat"] == "refuse"
+            assert telecharger(vf=2)[0] == 400
             assert flux("livrer", 2, {"livraison_id": "refuse", "archive": True})[0] == 400
             assert flux("charger", version=None) == (200, decided)
             versions = DepotFluxWeb(tmp_path / "flux").lister_versions(valide)
@@ -214,12 +228,29 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert decided["etat"] == "pret_a_livrer"
         status, delivered = flux("livrer", 2, {"livraison_id": "final", "archive": True})
         assert status == 200 and delivered["etat"] == "livre_local"
+        assert delivered["archive_disponible"] is True
+        assert flux("charger", actor="client-a", version=4) == (200, delivered)
         assert delivered["publication_effectuee"] is False
         assert not {"livraison", "repertoire", "contenu_b64"} & delivered.keys()
         stored = DepotFluxWeb(tmp_path / "flux").charger(valide)
         assert verifier_livraison_web(stored["livraison"], deliveries)
         with ZipFile(deliveries / "final" / "site.zip") as archive:
             assert {name: archive.read(name) for name in archive.namelist()} == package["fichiers"]
+        archive_path = deliveries / "final" / "site.zip"
+        archive_bytes = archive_path.read_bytes()
+        status, headers, downloaded = telecharger()
+        assert status == 200 and downloaded == archive_bytes
+        assert headers["Content-Type"] == "application/zip"
+        assert headers["Content-Disposition"] == 'attachment; filename="site.zip"'
+        assert headers["Cache-Control"] == "no-store"
+        for kwargs, expected in (({"actor": "client-b"}, 400), ({"actor": None}, 401),
+                                 ({"csrf": auth["client-b"]["csrf"]}, 401), ({"version": 3}, 409), ({"vf": 2}, 409)):
+            status, headers, body = telecharger(**kwargs)
+            assert status == expected and headers["Content-Type"].startswith("application/json")
+            assert "Content-Disposition" not in headers and b"livraisons" not in body
+        archive_path.write_bytes(archive_bytes[:-1] + bytes([archive_bytes[-1] ^ 1]))
+        assert telecharger()[0] == 400
+        archive_path.write_bytes(archive_bytes)
 
         contact = urlencode({
             "nom": "Personne fictive", "email": "test@example.invalid", "message": "Contact fictif",

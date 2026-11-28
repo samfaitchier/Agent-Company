@@ -30,7 +30,7 @@ _MAX_CONFIG_BYTES = 5 * 1024 * 1024
 _MAX_TOTAL_BYTES = 200 * 1024 * 1024
 _MAX_DEPTH = 16
 _KNOWN_CONFIG_KEYS = frozenset({'theme', 'placements', 'seo', 'contact'})
-_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer'})
+_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer', 'telecharger'})
 
 
 def _validate_config_value(value, depth=0):
@@ -159,7 +159,7 @@ class ServiceFluxPortail:
         identifiant(commande_id)
 
         if role == 'client':
-            if action != 'charger':
+            if action not in ('charger', 'telecharger'):
                 raise ContratInvalide('action_interdite')
             if commande_id not in commandes_assoc:
                 raise ContratInvalide('commande_inconnue')
@@ -171,6 +171,11 @@ class ServiceFluxPortail:
         donnees = requete.get('donnees', {})
         if type(donnees) is not dict:
             raise ContratInvalide('donnees_invalides')
+
+        if action == 'telecharger':
+            if donnees != {}:
+                raise ContratInvalide('donnees_invalides')
+            return self._client.telecharger(commande_id, version_dossier, version_flux)
 
         if action == 'charger':
             if donnees != {}:
@@ -188,7 +193,8 @@ class ServiceFluxPortail:
             if version_flux is not None and flux['version'] != version_flux:
                 raise ContratInvalide('version_obsolete')
             return self._metadata(commande_id, dossier['version'], flux['version'], flux['etat'],
-                                  flux['flux_sha256'], flux['paquet_sha256'], len(flux['paquet_manifeste']))
+                                  flux['flux_sha256'], flux['paquet_sha256'], len(flux['paquet_manifeste']),
+                                  archive=flux['etat'] == 'livre_local' and flux['livraison']['archive'] is not None)
 
         elif action == 'preparer':
             if not _strict_positive_int(version_dossier):
@@ -250,7 +256,8 @@ class ServiceFluxPortail:
                 updated = self._client.livrer(commande_id, version_dossier, version_flux,
                                               livraison_id, archive=archive)
                 return self._metadata(commande_id, dossier['version'], updated['version'], updated['etat'],
-                                      updated['flux_sha256'], updated['paquet_sha256'], len(updated['paquet_manifeste']))
+                                      updated['flux_sha256'], updated['paquet_sha256'], len(updated['paquet_manifeste']),
+                                      archive=updated['livraison']['archive'] is not None)
             except ContratInvalide as exc:
                 if exc.args == ('livraison_effectuee_persistance_refusee',):
                     raise
@@ -261,11 +268,14 @@ class ServiceFluxPortail:
             raise ContratInvalide('thread_invalide')
 
     @staticmethod
-    def _metadata(commande_id, version_dossier, version_flux, etat, flux_sha256, paquet_sha256, nb_fichiers):
-        return {'commande_id': commande_id, 'version_dossier': version_dossier,
+    def _metadata(commande_id, version_dossier, version_flux, etat, flux_sha256, paquet_sha256, nb_fichiers, *, archive=False):
+        metadata = {'commande_id': commande_id, 'version_dossier': version_dossier,
                 'version_flux': version_flux, 'etat': etat, 'flux_sha256': flux_sha256,
                 'paquet_sha256': paquet_sha256, 'nb_fichiers': nb_fichiers,
                 'publication_effectuee': False}
+        if archive:
+            metadata['archive_disponible'] = True
+        return metadata
 
 
 class ApplicationFluxWeb:
@@ -347,6 +357,11 @@ class ApplicationFluxWeb:
                     return respond(409, {'erreur': 'livraison_effectuee_persistance_refusee',
                                          'verification_humaine_requise': True})
                 return respond(400, {'erreur': 'operation_refusee'})
+            if type(result) is bytes:
+                start_response('200 OK', [('Content-Type', 'application/zip'),
+                    ('Content-Disposition', 'attachment; filename="site.zip"'), ('Cache-Control', 'no-store'),
+                    ('X-Content-Type-Options', 'nosniff'), ('Content-Length', str(len(result)))])
+                return [result]
             return respond(200, result)
         except ContratInvalide:
             return respond(400, {'erreur': 'requete_invalide'})

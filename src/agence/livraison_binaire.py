@@ -154,6 +154,19 @@ def livrer_paquet_web(paquet, racine_autorisee, livraison_id, archive=False):
 
 
 def verifier_livraison_web(receipt, racine_autorisee):
+    _verifier_livraison_web(receipt, racine_autorisee)
+    return True
+
+
+def lire_archive_livraison_web(receipt, racine_autorisee):
+    """Return the exact verified bytes, without reopening the archive."""
+    archive = _verifier_livraison_web(receipt, racine_autorisee)
+    if archive is None:
+        raise ContratInvalide('archive_absente')
+    return archive
+
+
+def _verifier_livraison_web(receipt, racine_autorisee):
     try:
         enveloppe(receipt, {'livraison', 'archive', 'manifeste_sha256'})
         base, ar = receipt['livraison'], receipt['archive']
@@ -230,7 +243,8 @@ def verifier_livraison_web(receipt, racine_autorisee):
                     with archive.open(entry) as stream:
                         if stream.read(len(files[entry.filename]) + 1) != files[entry.filename]:
                             raise ContratInvalide('archive_alteree')
-        return True
+            return raw
+        return None
     except ContratInvalide:
         raise
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError, OverflowError, zipfile.BadZipFile, RuntimeError, NotImplementedError):

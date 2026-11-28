@@ -35,7 +35,8 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="load-version">Version connue</label><input id="load-version" inputmode="numeric" maxlength="16" required>
 <button>Charger</button></form>
 <section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
-<p id="summary"></p><pre id="dossier"></pre></section>
+<p id="summary"></p><button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
+<pre id="dossier"></pre></section>
 <form id="action"><h2>Décision ou action explicite</h2>
 <p>Aucune validation humaine n'est automatique. Examinez le dossier et ses empreintes avant une décision.
 Les droits sont contrôlés par le serveur ; certaines actions peuvent être refusées.</p>
@@ -49,7 +50,7 @@ Les droits sont contrôlés par le serveur ; certaines actions peuvent être ref
 <textarea id="action-data" maxlength="32768" required></textarea><button>Exécuter explicitement</button></form>
 </section></main><footer><p>Usage local : comptes et commandes persistants, sessions volatiles.
 Pas de service public, de TLS ni de certification finale. Aucune publication externe.
-Le flux web final dispose d'une approbation distincte ; il n'est pas raccordé à ce portail.</p></footer></body></html>'''
+Le téléchargement est disponible après validation et livraison locale du site.</p></footer></body></html>'''
 
 CSS_PORTAIL = '''*{box-sizing:border-box}body{margin:1rem auto;max-width:56rem;padding:0 1rem;
 font:1rem/1.6 system-ui,sans-serif;color:#18202a;background:#fafbfc}form,section{margin:1.5rem 0}
@@ -71,6 +72,7 @@ function clear() {
   generation += 1; session = null; csrf = null; current = null; busy = false;
   document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
   $("summary").textContent = ""; $("dossier").textContent = "";
+  $("download").hidden = true;
   $("workspace").hidden = true; $("login").hidden = false;
   status("Session locale fermée.");
 }
@@ -86,12 +88,11 @@ function editor(id, array) {
   if (array ? !Array.isArray(value) || value.length > 32 : !object(value)) throw Error();
   return value;
 }
-async function post(path, payload, epoch, auth = true, credentials = null) {
+async function postResponse(path, payload, epoch, auth = true) {
   const headers = {"Content-Type":"application/json"};
-  const pair = credentials || {session, csrf};
   if (auth) {
-    if (!pair.session || !pair.csrf) throw Error();
-    headers.Authorization = "Bearer " + pair.session; headers["X-CSRF-Token"] = pair.csrf;
+    if (!session || !csrf) throw Error();
+    headers.Authorization = "Bearer " + session; headers["X-CSRF-Token"] = csrf;
   }
   const body = JSON.stringify(payload);
   if (new TextEncoder().encode(body).length > 65536) throw Error();
@@ -99,23 +100,40 @@ async function post(path, payload, epoch, auth = true, credentials = null) {
   if (epoch !== generation) throw Error();
   if (response.status === 401) { clear(); throw Error(); }
   if (!response.ok) throw Error();
+  return response;
+}
+async function post(path, payload, epoch, auth = true) {
+  const response = await postResponse(path, payload, epoch, auth);
   const text = await response.text();
   if (epoch !== generation || text.length > 4194304) throw Error();
   return JSON.parse(text);
 }
-function show(value) {
-  if (!object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
+async function show(value, epoch) {
+  if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
   $("summary").textContent = "Commande " + current.id + " — version " + current.version + " — " + value.etat;
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
+  $("download").hidden = true;
   $("load-id").value = current.id; $("load-version").value = String(current.version);
+  if (!["contenus_valides", "site_controle", "livrable_local", "livre_local"].includes(value.etat)) return;
+  try {
+    const flux = await post("/api/flux", {action: "charger", commande_id: current.id,
+      version_dossier: current.version, version_flux: null, donnees: {}}, epoch);
+    if (epoch === generation && flux.archive_disponible === true && Number.isSafeInteger(flux.version_flux)) {
+      current.versionFlux = flux.version_flux;
+      $("download").hidden = false;
+    }
+  } catch {
+    // Loading an existing dossier also works before its final flux has been created.
+  }
 }
-async function run(task) {
+async function run(task, success = "Opération locale réussie.",
+                   failure = "Opération refusée ou indisponible. Vérifiez le contrat et la version du dossier.") {
   if (busy) return;
   const epoch = generation; busy = true;
-  try { await task(epoch); if (epoch === generation) status("Opération locale réussie."); }
-  catch { if (epoch === generation) status("Opération refusée ou indisponible. Vérifiez le contrat et la version du dossier."); }
+  try { await task(epoch); if (epoch === generation) status(success); }
+  catch { if (epoch === generation) status(failure); }
   finally { if (epoch === generation) busy = false; }
 }
 $("login").addEventListener("submit", event => {
@@ -143,23 +161,38 @@ $("brief").addEventListener("submit", event => {
     if (pages.length < 1 || pages.length > 8 || new Set(pages).size !== pages.length) throw Error();
     const commande = {commande_id:id,commerce:{nom:$("nom").value,secteur:$("secteur").value},
       objectif:$("objectif").value,pages,faits:editor("faits",true),sources:editor("sources",true),exigences:editor("exigences",true)};
-    show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch));
+    await show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch), epoch);
   });
 });
 $("load").addEventListener("submit", event => {
   event.preventDefault(); return run(async epoch => {
-    show(await post("/api/executer", {action:"charger",commande_id:identifier($("load-id").value),
-      version_attendue:version($("load-version").value),donnees:{}}, epoch));
+    await show(await post("/api/executer", {action:"charger",commande_id:identifier($("load-id").value),
+      version_attendue:version($("load-version").value),donnees:{}}, epoch), epoch);
   });
 });
 $("action").addEventListener("submit", event => {
   event.preventDefault(); return run(async epoch => {
     const action = $("action-name").value;
     if (!current || !allowed.has(action)) throw Error();
-    show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
-      donnees:editor("action-data",false)}, epoch));
+    await show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
+      donnees:editor("action-data",false)}, epoch), epoch);
   });
 });
+$("download").addEventListener("click", () => run(async epoch => {
+  if (!current || !current.versionFlux) throw Error();
+  const payload = {action: "telecharger", commande_id: current.id, version_dossier: current.version,
+    version_flux: current.versionFlux, donnees: {}};
+  const response = await postResponse("/api/flux", payload, epoch);
+  if (response.headers.get("Content-Type") !== "application/zip") throw Error();
+  const archive = await response.blob();
+  if (epoch !== generation) throw Error();
+  const url = URL.createObjectURL(archive);
+  const link = document.createElement("a");
+  link.href = url; link.download = "site.zip";
+  document.body.append(link);
+  link.click(); link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}, "Téléchargement du ZIP lancé.", "Le ZIP est indisponible. Rechargez le dossier ou contactez l’agence."));
 window.addEventListener("pagehide", clear);
 })();'''
 

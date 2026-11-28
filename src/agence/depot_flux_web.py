@@ -25,6 +25,7 @@ import threading
 
 from .contrats import ContratInvalide, enveloppe, empreinte, identifiant
 from .livraison import _inspect
+from .livraison_binaire import lire_archive_livraison_web
 from .orchestration import _ouvrir
 from .orchestration_web import (serialiser_flux_web, charger_flux_web,
     preparer_flux_web, valider_flux_web, livrer_flux_web)
@@ -358,6 +359,13 @@ class ClientFluxWebLocal:
         if _inspect(self._raw_delivery).resolve(strict=True) != self._delivery:
             raise ContratInvalide('racine_modifiee')
         _inspect(self._delivery)
+
+    @_boundary
+    def telecharger(self, commande_id, version_dossier, version_flux):
+        _, flux = self._current(commande_id, version_dossier, version_flux)
+        if flux['etat'] != 'livre_local':
+            raise ContratInvalide('livraison_indisponible')
+        return lire_archive_livraison_web(flux['livraison'], self._delivery)
 
     @_boundary
     def preparer(self, commande_id, version_dossier, theme, placements, seo, contact=None):
