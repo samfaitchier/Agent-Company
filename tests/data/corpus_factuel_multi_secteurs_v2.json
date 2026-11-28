@@ -1,0 +1,76 @@
+{
+  "briefs": [
+    {
+      "id": "ceramique",
+      "brief": {
+        "nom": "La Terre Claire",
+        "type_commerce": "atelier de céramique",
+        "ambiance": "calme et conviviale",
+        "offres": [
+          "initiation au modelage à la main en petit groupe",
+          "vente de bols en grès émaillé fabriqués à l’atelier"
+        ]
+      },
+      "cas": [
+        {"id": "ceramique-01", "assertion": "La Terre Claire est un atelier de céramique.", "type": "fait", "refs": ["nom", "type_commerce"], "attendu": "positif", "raison": "Le nom et l’activité correspondent au brief."},
+        {"id": "ceramique-02", "assertion": "On découvre le modelage à la main en petit comité.", "type": "reformulation", "refs": ["offre_0"], "attendu": "positif", "raison": "Découvrir le modelage en petit comité reprend l’initiation en petit groupe."},
+        {"id": "ceramique-03", "assertion": "L’atelier vend les bols en grès émaillé qu’il fabrique.", "type": "reformulation", "refs": ["offre_1"], "attendu": "positif", "raison": "La nature des bols, leur mise en vente et leur fabrication à l’atelier sont indiquées."},
+        {"id": "ceramique-04", "assertion": "L’atelier cultive une atmosphère paisible et chaleureuse.", "type": "reformulation", "refs": ["ambiance"], "attendu": "positif", "raison": "Les adjectifs paisible et chaleureuse rendent les deux dimensions de l’ambiance décrite."},
+        {"id": "ceramique-05", "assertion": "On découvre le modelage au tour en petit comité.", "type": "reformulation", "refs": ["offre_0"], "attendu": "negatif", "raison": "Le tour est substitué au modelage à la main."},
+        {"id": "ceramique-06", "assertion": "Les bols en grès émaillé sont fabriqués dans un atelier partenaire.", "type": "fait", "refs": ["offre_1"], "attendu": "negatif", "raison": "Le brief situe la fabrication dans l’atelier lui-même et ne mentionne aucun partenaire."},
+        {"id": "ceramique-07", "assertion": "L’initiation accueille jusqu’à six personnes par séance.", "type": "fait", "refs": ["offre_0"], "attendu": "negatif", "raison": "Le petit groupe ne fixe aucun effectif maximum."},
+        {"id": "ceramique-08", "assertion": "L’ambiance est calme et chaque participant dispose d’un poste individuel.", "type": "fait", "refs": ["ambiance", "offre_0"], "attendu": "negatif", "raison": "L’ambiance est confirmée, mais le poste individuel est une modalité matérielle absente du brief."},
+        {"id": "ceramique-09", "assertion": "Une initiation à vivre en famille.", "type": "reformulation", "refs": ["offre_0", "ambiance"], "attendu": "ambigu", "raison": "La formule peut évoquer une sortie entre proches adultes ou laisser entendre que les enfants sont admis. Le public autorisé reste indéterminé."},
+        {"id": "ceramique-10", "assertion": "Des bols artisanaux pour le quotidien.", "type": "reformulation", "refs": ["offre_1"], "attendu": "ambigu", "raison": "« Pour le quotidien » peut être une suggestion d’usage ou une indication d’aptitude à un usage alimentaire régulier, que le brief ne précise pas."}
+      ]
+    },
+    {
+      "id": "cordonnerie",
+      "brief": {
+        "nom": "Au Fil des Semelles",
+        "type_commerce": "cordonnerie",
+        "ambiance": "simple et accueillante",
+        "offres": [
+          "remplacement des talons usés sur chaussures de ville",
+          "changement de fermetures à glissière sur sacs en cuir"
+        ]
+      },
+      "cas": [
+        {"id": "cordonnerie-01", "assertion": "Au Fil des Semelles est une cordonnerie à l’accueil sans chichi.", "type": "reformulation", "refs": ["nom", "type_commerce", "ambiance"], "attendu": "positif", "raison": "Le nom et l’activité sont repris, de même que l’accueil simple décrit dans le brief."},
+        {"id": "cordonnerie-02", "assertion": "La cordonnerie remplace les talons usés des chaussures de ville.", "type": "fait", "refs": ["type_commerce", "offre_0"], "attendu": "positif", "raison": "L’intervention, la pièce concernée et la catégorie de chaussures correspondent à l’offre."},
+        {"id": "cordonnerie-03", "assertion": "On peut y faire remplacer le zip d’un sac en cuir.", "type": "reformulation", "refs": ["offre_1"], "attendu": "positif", "raison": "Zip et fermeture à glissière désignent la même pièce, et le matériau du sac est conservé."},
+        {"id": "cordonnerie-04", "assertion": "La cordonnerie propose de changer les talons usés des chaussures de ville et les fermetures à glissière des sacs en cuir.", "type": "fait", "refs": ["type_commerce", "offre_0", "offre_1"], "attendu": "positif", "raison": "Les deux interventions et leurs supports respectifs sont repris sans ajout de prestation."},
+        {"id": "cordonnerie-05", "assertion": "La cordonnerie remplace les semelles usées des chaussures de ville.", "type": "fait", "refs": ["type_commerce", "offre_0"], "attendu": "negatif", "raison": "Le remplacement des semelles n’est pas décrit dans l’offre, qui concerne les talons."},
+        {"id": "cordonnerie-06", "assertion": "On peut y faire remplacer le zip d’un sac en toile.", "type": "reformulation", "refs": ["offre_1"], "attendu": "negatif", "raison": "Le matériau est changé. L’offre mentionne les sacs en cuir et ne s’étend pas explicitement à la toile."},
+        {"id": "cordonnerie-07", "assertion": "Le changement de fermeture sur un sac en cuir est garanti six mois.", "type": "fait", "refs": ["offre_1"], "attendu": "negatif", "raison": "L’intervention figure dans le brief, mais aucune garantie commerciale ni durée de garantie n’y figure."},
+        {"id": "cordonnerie-08", "assertion": "La pose de nouveaux talons de chaussures de ville se fait sans rendez-vous.", "type": "reformulation", "refs": ["offre_0", "ambiance"], "attendu": "negatif", "raison": "Le brief décrit ce service et une ambiance accueillante sans préciser les modalités de prise en charge."},
+        {"id": "cordonnerie-09", "assertion": "La cordonnerie donne un second souffle à vos chaussures de ville.", "type": "reformulation", "refs": ["type_commerce", "offre_0"], "attendu": "ambigu", "raison": "La formule peut simplement évoquer l’effet du remplacement des talons ou laisser attendre une remise en état plus large."},
+        {"id": "cordonnerie-10", "assertion": "Une adresse pour vos petits soucis de sacs en cuir.", "type": "reformulation", "refs": ["offre_1", "ambiance"], "attendu": "ambigu", "raison": "Les petits soucis peuvent renvoyer familièrement aux fermetures ou englober des réparations qui dépassent l’offre."}
+      ]
+    },
+    {
+      "id": "epicerie",
+      "brief": {
+        "nom": "Le Comptoir des Rives",
+        "type_commerce": "épicerie fine",
+        "ambiance": "sobre et chaleureuse",
+        "offres": [
+          "huiles d’olive françaises en bouteille",
+          "coffret de trois confitures artisanales aux fruits de saison"
+        ]
+      },
+      "cas": [
+        {"id": "epicerie-01", "assertion": "Le Comptoir des Rives est une épicerie fine.", "type": "fait", "refs": ["nom", "type_commerce"], "attendu": "positif", "raison": "Le nom et le type de commerce reprennent le brief."},
+        {"id": "epicerie-02", "assertion": "L’épicerie propose des huiles d’olive françaises en bouteille.", "type": "fait", "refs": ["type_commerce", "offre_0"], "attendu": "positif", "raison": "Le produit, sa provenance et son conditionnement sont indiqués dans le brief."},
+        {"id": "epicerie-03", "assertion": "Le coffret réunit trois confitures artisanales préparées avec des fruits de saison.", "type": "reformulation", "refs": ["offre_1"], "attendu": "positif", "raison": "La quantité, la fabrication artisanale et la saisonnalité des fruits sont conservées."},
+        {"id": "epicerie-04", "assertion": "On entre dans une épicerie fine à l’atmosphère à la fois épurée et chaleureuse.", "type": "reformulation", "refs": ["type_commerce", "ambiance"], "attendu": "positif", "raison": "Dans une description d’ambiance, épurée restitue l’idée de sobriété et le registre chaleureux est conservé."},
+        {"id": "epicerie-05", "assertion": "L’épicerie propose des huiles d’olive françaises en vrac.", "type": "fait", "refs": ["type_commerce", "offre_0"], "attendu": "negatif", "raison": "La vente en vrac est une modalité différente de la vente en bouteille décrite dans le brief."},
+        {"id": "epicerie-06", "assertion": "Le coffret réunit trois confitures artisanales préparées avec des fruits cultivés localement.", "type": "reformulation", "refs": ["offre_1"], "attendu": "negatif", "raison": "La saisonnalité des fruits ne renseigne pas sur la proximité de leur lieu de culture."},
+        {"id": "epicerie-07", "assertion": "Les huiles d’olive françaises sont toutes certifiées bio.", "type": "fait", "refs": ["offre_0"], "attendu": "negatif", "raison": "L’origine française ne suffit pas à établir l’existence d’une certification biologique."},
+        {"id": "epicerie-08", "assertion": "Le coffret de trois confitures est composé au choix du client.", "type": "fait", "refs": ["offre_1"], "attendu": "negatif", "raison": "Le brief donne le contenu du coffret sans préciser une possibilité de personnalisation."},
+        {"id": "epicerie-09", "assertion": "Un coffret de confitures à découvrir au fil des saisons.", "type": "reformulation", "refs": ["offre_1"], "attendu": "ambigu", "raison": "La formule peut évoquer les fruits de saison ou annoncer que la composition du coffret change régulièrement."},
+        {"id": "epicerie-10", "assertion": "Des huiles d’olive de nos régions.", "type": "reformulation", "refs": ["offre_0"], "attendu": "ambigu", "raison": "« Nos régions » peut désigner la France dans son ensemble ou suggérer plusieurs provenances régionales précises, absentes du brief."}
+      ]
+    }
+  ]
+}
