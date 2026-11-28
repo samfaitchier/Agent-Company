@@ -5,6 +5,7 @@ Rate limits live only in memory; a trusted WSGI host must supply REMOTE_ADDR.
 """
 from copy import deepcopy
 from datetime import datetime, timezone
+from html import escape
 import ipaddress
 import json
 import math
@@ -20,7 +21,38 @@ import uuid
 from .contrats import ContratInvalide, empreinte, identifiant
 from .livraison import _inspect
 from .portail_http import _authority
-from .web_complet import valider_message_contact
+from .web_complet import (_construire_formulaire_contact, _erreurs_message_contact,
+                          valider_message_contact)
+
+
+def _prefere_html(accept):
+    preferences = {'text/html': 0, 'application/json': 0}
+    for variante in accept.split(','):
+        media, *options = (partie.strip().lower() for partie in variante.split(';'))
+        if media in preferences:
+            qualite = next((opt[2:] for opt in options if opt.startswith('q=')), '1')
+            if re.fullmatch(r'(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)', qualite):
+                preferences[media] = max(preferences[media], float(qualite))
+    return 0 < preferences['text/html'] >= preferences['application/json']
+
+
+def _page_contact(status, formulaire='', erreurs=None):
+    if erreurs:
+        titre = 'Vérifiez le formulaire'
+        details = ''.join(f'<li><a href="#{champ}">{escape(message)}</a></li>'
+                          for champ, message in erreurs.items())
+        contenu = f'<ul>{details}</ul>{formulaire}'
+    elif status == 200:
+        titre = 'Message reçu'
+        contenu = '<p>Votre message a été enregistré localement.</p>'
+    else:
+        titre = 'Message non enregistré'
+        contenu = ('<p>Veuillez réessayer plus tard.</p>' if status == 429 or status >= 500
+                   else '<p>Revenez au formulaire pour vérifier votre saisie et réessayer.</p>')
+    return ('<!doctype html><html lang="fr"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{titre}</title></head><body><main><h1>{titre}</h1>{contenu}'
+            '</main></body></html>').encode('utf8')
 
 
 def _pairs(pairs):
@@ -160,20 +192,31 @@ class ApplicationContacts:
         return True
 
     @staticmethod
-    def _response(start, status, data):
+    def _response(start, status, data, html=None):
         reasons = {200: 'OK', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found',
                    405: 'Method Not Allowed', 413: 'Payload Too Large', 415: 'Unsupported Media Type',
                    429: 'Too Many Requests', 500: 'Internal Server Error'}
-        raw = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('ascii')
-        headers = [('Content-Type', 'application/json; charset=utf-8'), ('Cache-Control', 'no-store'),
+        raw = (html if html is not None else
+               json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('ascii'))
+        media = 'text/html' if html is not None else 'application/json'
+        headers = [('Content-Type', media + '; charset=utf-8'), ('Cache-Control', 'no-store'), ('Vary', 'Accept'),
                    ('X-Content-Type-Options', 'nosniff'), ('Content-Length', str(len(raw)))]
+        if html is not None:
+            headers.append(('Content-Security-Policy', "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"))
         if status == 405:
             headers.append(('Allow', 'POST'))
         start(str(status) + ' ' + reasons[status], headers)
         return [raw]
 
     def __call__(self, environ, start_response):
-        respond = lambda status, data: self._response(start_response, status, data)
+        accept = environ.get('HTTP_ACCEPT', '')
+        navigateur = isinstance(accept, str) and _prefere_html(accept)
+
+        def respond(status, data, html=None):
+            if navigateur and html is None:
+                html = _page_contact(status)
+            return self._response(start_response, status, data, html)
+
         try:
             if threading.get_ident() != self._owner:
                 raise ContratInvalide('thread_invalide')
@@ -214,7 +257,16 @@ class ApplicationContacts:
                               encoding='utf8', errors='strict', max_num_fields=3)
             if len(pairs) != 3 or {k for k, _ in pairs} != {'nom', 'email', 'message'}:
                 raise ContratInvalide('formulaire_invalide')
-            record = self._boite.enregistrer(self._site, dict(pairs))
+            valeurs = dict(pairs)
+            if navigateur:
+                # Native HTML forms encode textarea line endings as CRLF.
+                valeurs['message'] = valeurs['message'].replace('\r\n', '\n')
+                erreurs = _erreurs_message_contact(valeurs)
+                if erreurs:
+                    retenues = {champ: valeur for champ, valeur in valeurs.items() if champ not in erreurs}
+                    formulaire = _construire_formulaire_contact(retenues, erreurs)
+                    return respond(400, None, _page_contact(400, formulaire, erreurs))
+            record = self._boite.enregistrer(self._site, valeurs)
             return respond(200, {'id': record['id'], 'sha256': record['sha256'],
                                  'statut': 'recu_localement', 'envoi_externe_effectue': False})
         except ContratInvalide as exc:

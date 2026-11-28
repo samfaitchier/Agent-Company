@@ -56,22 +56,36 @@ def _valider_contact(contact, page_ids):
     return contact
 
 
-def _construire_formulaire_contact():
-    """Build accessible contact form HTML with explicit labels, POST action, maxlength bounds, no scripts."""
-    return (
-        '<section class="contact-form">'
-        '<h2>Contact</h2>'
-        '<form action="/contact" method="post" novalidate>'
-        '<div><label for="nom">Nom</label>'
-        '<input type="text" id="nom" name="nom" required maxlength="100"></div>'
-        '<div><label for="email">Email</label>'
-        '<input type="email" id="email" name="email" required maxlength="254"></div>'
-        '<div><label for="message">Message</label>'
-        '<textarea id="message" name="message" required maxlength="5000"></textarea></div>'
-        '<button type="submit">Envoyer</button>'
-        '</form>'
-        '</section>'
-    )
+_CHAMPS_CONTACT = (
+    ('nom', 'Nom', 'text', 100),
+    ('email', 'Email', 'email', 254),
+    ('message', 'Message', 'textarea', 5000),
+)
+
+
+def _construire_formulaire_contact(valeurs=None, erreurs=None):
+    parties = ['<section class="contact-form"><h2>Contact</h2>',
+               '<form action="/contact" method="post" novalidate>']
+    for champ, libelle, type_champ, maximum in _CHAMPS_CONTACT:
+        attributs = f'id="{champ}" name="{champ}" required maxlength="{maximum}"'
+        erreur = erreurs.get(champ) if erreurs else None
+        if erreur:
+            attributs += f' aria-invalid="true" aria-describedby="erreur-{champ}"'
+        valeur = escape(valeurs.get(champ, '') if valeurs else '')
+        parties.append(f'<div><label for="{champ}">{libelle}</label>')
+        if type_champ == 'textarea':
+            # HTML drops the first newline immediately following the opening tag.
+            if valeur.startswith('\n'):
+                valeur = '\n' + valeur
+            parties.append(f'<textarea {attributs}>{valeur}</textarea>')
+        else:
+            retenue = f' value="{valeur}"' if valeur else ''
+            parties.append(f'<input type="{type_champ}" {attributs}{retenue}>')
+        if erreur:
+            parties.append(f'<p id="erreur-{champ}">{escape(erreur)}</p>')
+        parties.append('</div>')
+    parties.append('<button type="submit">Envoyer</button></form></section>')
+    return ''.join(parties)
 
 
 # --- Main site construction ---
@@ -136,50 +150,36 @@ def construire_site_complet(brief, pages, theme, placements, seo, contact=None):
 
 # --- Contact message validation ---
 
-def valider_message_contact(payload):
-    """Validate contact form payload: exact dict {nom, email, message} with strict bounds.
-
-    Returns copied validated fields. No send, no truth certification.
-    """
+def _erreurs_message_contact(payload):
     enveloppe(payload, ('nom', 'email', 'message'))
-    for value in payload.values():
-        if type(value) is not str:
-            raise ContratInvalide('message_invalide')
+    erreurs = {}
+    for champ, libelle, type_champ, maximum in _CHAMPS_CONTACT:
+        valeur = payload[champ]
         try:
-            value.encode('utf8')
+            if type(valeur) is not str:
+                erreurs[champ] = f'Saisissez une valeur pour le champ {libelle}.'
+                continue
+            valeur.encode('utf8')
         except UnicodeError:
-            raise ContratInvalide('message_invalide') from None
-    nom = payload['nom']
-    email = payload['email']
-    message = payload['message']
+            erreurs[champ] = f'Resaisissez le champ {libelle}. Certains caractères ne sont pas acceptés.'
+            continue
+        controles_autorises = '' if type_champ == 'email' else '\n\t'
+        if not valeur.strip():
+            erreurs[champ] = f'Remplissez le champ {libelle}.'
+        elif len(valeur) > maximum:
+            erreurs[champ] = f'Raccourcissez le champ {libelle} à {maximum} caractères maximum.'
+        elif any(ord(c) < 32 and c not in controles_autorises for c in valeur):
+            erreurs[champ] = f'Resaisissez le champ {libelle}. Certains caractères ne sont pas acceptés.'
+        elif type_champ == 'email' and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', valeur):
+            erreurs[champ] = 'Saisissez une adresse email au format nom@exemple.fr.'
+    return erreurs
 
-    # Validate nom: string, nonempty, max 100, no control chars except newline/tab
-    if type(nom) is not str or not nom.strip() or len(nom) > 100:
-        raise ContratInvalide('message_invalide')
-    if any(ord(c) < 32 and c not in '\n\t' for c in nom):
-        raise ContratInvalide('message_invalide')
 
-    # Validate email: string, nonempty, max 254, basic syntax, no CRLF/control injection
-    if type(email) is not str or not email.strip() or len(email) > 254:
+def valider_message_contact(payload):
+    """Return copied fields after validating the existing contact contract."""
+    if _erreurs_message_contact(payload):
         raise ContratInvalide('message_invalide')
-    if any(ord(c) < 32 for c in email):  # No control chars including CRLF
-        raise ContratInvalide('message_invalide')
-    # Basic email syntax: local@domain with at least one dot in domain
-    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
-        raise ContratInvalide('message_invalide')
-
-    # Validate message: string, nonempty, max 5000, no control chars except newline/tab
-    if type(message) is not str or not message.strip() or len(message) > 5000:
-        raise ContratInvalide('message_invalide')
-    if any(ord(c) < 32 and c not in '\n\t' for c in message):
-        raise ContratInvalide('message_invalide')
-
-    # Return copied validated fields
-    return {
-        'nom': nom,
-        'email': email,
-        'message': message
-    }
+    return dict(payload)
 
 
 # --- Windows-safe path validation ---

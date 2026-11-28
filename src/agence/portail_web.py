@@ -53,7 +53,7 @@ Le flux web final dispose d'une approbation distincte ; il n'est pas raccord√© √
 
 CSS_PORTAIL = '''*{box-sizing:border-box}body{margin:1rem auto;max-width:56rem;padding:0 1rem;
 font:1rem/1.6 system-ui,sans-serif;color:#18202a;background:#fafbfc}form,section{margin:1.5rem 0}
-form{display:grid;gap:.5rem;border:1px solid #bbc5ce;padding:1rem;border-radius:.5rem}
+form{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;border:1px solid #bbc5ce;padding:1rem;border-radius:.5rem}
 input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea{min-height:6rem}
 button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
