@@ -218,6 +218,10 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         preuve_historique = verifier_reproductibilite(valide, {**config, "version_rendu": 1})
         assert preuve_actuelle["reproductible"] and preuve_historique["reproductible"]
         assert preuve_actuelle["paquet_sha256"] != preuve_historique["paquet_sha256"]
+        version_clavier = construire_site_complet(valide["brief"], pages, **config, version_rendu=2)
+        assert 'aria-current="page"' in version_clavier["fichiers_textes"]["accueil.html"]
+        assert '.contact-form form' not in version_clavier["fichiers_textes"]["assets/style.css"]
+        assert b'.contact-form form' in package["fichiers"]["assets/style.css"]
 
         assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, {"configuration_par_defaut": True}) == (400, {"erreur": "operation_refusee"})

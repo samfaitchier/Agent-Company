@@ -90,12 +90,12 @@ def _construire_formulaire_contact(valeurs=None, erreurs=None):
 
 # --- Main site construction ---
 
-def construire_site_complet(brief, pages, theme, placements, seo, contact=None, *, version_rendu=2):
+def construire_site_complet(brief, pages, theme, placements, seo, contact=None, *, version_rendu=3):
     """Build complete site with media, SEO meta, robots noindex, and optional contact form.
 
     Returns same three keys as assembler_medias: fichiers_textes, fichiers_binaires, medias.
     """
-    if type(version_rendu) is not int or version_rendu not in (1, 2):
+    if type(version_rendu) is not int or version_rendu not in (1, 2, 3):
         raise ContratInvalide('version_rendu_invalide')
     # Validate inputs
     if not analyser_commande(brief)['valide']:
@@ -110,10 +110,21 @@ def construire_site_complet(brief, pages, theme, placements, seo, contact=None, 
     fichiers_binaires = site['fichiers_binaires']
     medias = site['medias']
 
-    if version_rendu == 2:
+    if version_rendu >= 2:
         fichiers_textes['assets/style.css'] += (
             '.lien-contenu{position:absolute;top:1rem;left:-10000px;padding:.5rem;background:inherit}'
             '.lien-contenu:focus{left:1rem;z-index:1}nav a[aria-current="page"]{font-weight:700}'
+        )
+    if version_rendu >= 3 and contact is not None:
+        fichiers_textes['assets/style.css'] += (
+            '.contact-form form,.contact-form form>div{display:grid;gap:.5rem}'
+            '.contact-form form{max-width:36rem;gap:1rem}'
+            '.contact-form label{font-weight:600}'
+            '.contact-form input,.contact-form textarea,.contact-form button{'
+            'box-sizing:border-box;min-width:0;min-height:44px;padding:.5rem;'
+            'font:inherit;color:inherit;background:inherit;border:1px solid currentColor;border-radius:.25rem}'
+            '.contact-form textarea{min-height:8rem;resize:vertical}'
+            '.contact-form button{justify-self:start;font-weight:600;cursor:pointer}'
         )
 
     # Inject SEO meta description and robots noindex,nofollow into each HTML page
@@ -122,7 +133,7 @@ def construire_site_complet(brief, pages, theme, placements, seo, contact=None, 
         if html_key not in fichiers_textes:
             raise ContratInvalide('structure_invalide')
         html = fichiers_textes[html_key]
-        if version_rendu == 2:
+        if version_rendu >= 2:
             html = html.replace('<body><header>', '<body><a class="lien-contenu" href="#principal">'
                                 'Aller au contenu</a><header>', 1)
             html = html.replace('<main>', '<main id="principal" tabindex="-1">', 1)
