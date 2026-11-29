@@ -250,12 +250,15 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("charger", actor="client-a", version=None) == (200, pending)
         assert flux("charger", actor="client-b", version=None) == (400, {"erreur": "operation_refusee"})
         decision = {"paquet_sha256": pending["paquet_sha256"], "avis_visuel": True, "acceptee": acceptee}
+        assert flux("decider", 1, decision, actor="client-a")[0] == 400
+        assert flux("decider", 1, {**decision, "avis_visuel": False, "acceptee": True})[0] == 400
         assert flux("decider", 1, decision, version=3) == (409, {"erreur": "conflit_version"})
         assert flux("livrer", 1, {"livraison_id": "premature", "archive": True})[0] == 400
         assert not list(deliveries.iterdir())
         assert flux("charger", version=None) == (200, pending)
         status, decided = flux("decider", 1, decision)
         assert status == 200
+        assert flux("decider", 1, decision)[0] == 409
         assert flux("charger", data=controle) == (200, {**decided, "controle_final": {
             **decision, "auteur": "operateur", "publication_autorisee": False,
         }})

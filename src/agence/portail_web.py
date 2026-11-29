@@ -50,6 +50,10 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
 <section id="controle-final" aria-labelledby="controle-final-titre" hidden>
 <h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
+<div id="decision-finale" hidden>
+<div><input type="checkbox" id="avis-visuel"> <label for="avis-visuel">J’ai examiné visuellement cette version de la vitrine</label></div>
+<button type="button" id="accepter-vitrine" disabled>Accepter la vitrine</button>
+<button type="button" id="refuser-vitrine">Refuser la vitrine</button></div>
 <button id="livrer-zip" type="button" hidden>Livrer le site (ZIP)</button></section>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
@@ -206,7 +210,13 @@ function afficherControleFinal(flux) {
   const panneau = $("controle-final"), detail = $("controle-final-detail");
   panneau.hidden = true;
   $("livrer-zip").hidden = true;
-  if (current) delete current.livraison;
+  $("decision-finale").hidden = true;
+  $("avis-visuel").checked = false;
+  $("accepter-vitrine").disabled = true;
+  if (current) {
+    delete current.livraison;
+    delete current.decisionFinale;
+  }
   detail.replaceChildren();
   if (!flux || !Object.hasOwn(flux, "controle_final")) return;
   const accord = flux.controle_final;
@@ -219,6 +229,12 @@ function afficherControleFinal(flux) {
   }
   ajouterTexte(detail, "p", `Version du dossier ${flux.version_dossier}. Fichiers du site : ${flux.nb_fichiers}.`);
   ajouterTexte(detail, "p", `Empreinte SHA-256 du manifeste du site : ${flux.paquet_sha256}`);
+  if (flux.etat === "a_controler" && accord === null
+      && Number.isSafeInteger(flux.version_flux) && flux.version_flux > 0
+      && /^[a-f0-9]{64}$/.test(flux.paquet_sha256)) {
+    current.decisionFinale = flux;
+    $("decision-finale").hidden = false;
+  }
   if (flux.etat === "pret_a_livrer" && accord?.acceptee === true
       && Number.isSafeInteger(flux.version_flux) && flux.version_flux > 0
       && /^[a-f0-9]{64}$/.test(flux.flux_sha256)) {
@@ -465,6 +481,35 @@ $("livrer-zip").addEventListener("click", () => run(async epoch => {
   $("download").hidden = false;
 }, "Livraison locale enregistrée. Le ZIP est disponible.",
    "La livraison a échoué ou reste à confirmer. Rechargez le dossier."));
+$("avis-visuel").addEventListener("change", event => {
+  $("accepter-vitrine").disabled = !event.target.checked;
+});
+function deciderVitrine(acceptee) {
+  return run(async epoch => {
+    const examen = current?.decisionFinale;
+    const avis_visuel = $("avis-visuel").checked;
+    if (!examen || (acceptee && !avis_visuel)) throw Error();
+    const commande_id = current.id, version_dossier = current.version;
+    afficherControleFinal();
+    $("status").focus();
+    const decision = await post("/api/flux", {action:"decider", commande_id, version_dossier,
+      version_flux:examen.version_flux, donnees:{paquet_sha256:examen.paquet_sha256, avis_visuel, acceptee}}, epoch);
+    if (epoch !== generation) return;
+    afficherEtapeFlux(etapesFlux.get(decision.etat));
+    try {
+      const flux = await post("/api/flux", {action:"charger", commande_id, version_dossier,
+        version_flux:null, donnees:{inclure_controle:true}}, epoch);
+      if (epoch !== generation) return;
+      afficherControleFinal(flux);
+      afficherEtapeFlux(etapesFlux.get(flux.etat));
+    } catch {
+      // The decision was saved. Reload the dossier to retrieve its recorded author and status.
+    }
+  }, "Décision enregistrée. Rechargez le dossier si le résultat ne s’affiche pas.",
+     "La décision a échoué ou reste à confirmer. Rechargez le dossier.");
+}
+$("accepter-vitrine").addEventListener("click", () => deciderVitrine(true));
+$("refuser-vitrine").addEventListener("click", () => deciderVitrine(false));
 window.addEventListener("pagehide", clear);
 })();'''
 
