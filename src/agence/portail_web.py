@@ -25,10 +25,16 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="secteur">Secteur</label><input id="secteur" maxlength="200" required>
 <label for="objectif">Objectif</label><textarea id="objectif" maxlength="2000" required></textarea>
 <label for="pages">Pages : identifiants séparés par des virgules, 1 à 8</label><input id="pages" maxlength="400" required>
-<label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required></textarea>
-<label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required></textarea>
-<label for="exigences">Exigences : tableau JSON, 32 maximum</label><textarea id="exigences" maxlength="32768" required></textarea>
-<p>Déclarez explicitement les faits et leurs sources. Leur présence ne prouve pas leur véracité.</p>
+<label for="brief-mode">Saisie des faits</label><select id="brief-mode">
+<option value="simple">Déclaration simple</option><option value="avance">Faits et sources en JSON</option></select>
+<div id="brief-simple" class="champs-brief"><label for="offre">Offre principale</label>
+<textarea id="offre" maxlength="2000" aria-describedby="offre-aide" required></textarea>
+<p id="offre-aide">Décrivez une offre que le commerce propose. Votre déclaration sera soumise à validation.</p></div>
+<div id="brief-avance" class="champs-brief" hidden>
+<label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required disabled></textarea>
+<label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required disabled></textarea>
+<label for="exigences">Exigences : tableau JSON, 32 maximum</label><textarea id="exigences" maxlength="32768" required disabled></textarea>
+</div>
 <button>Ouvrir la commande</button></form>
 <form id="load"><h2>Commande existante</h2>
 <label for="load-id">Identifiant</label><input id="load-id" maxlength="48" required>
@@ -55,6 +61,7 @@ Le téléchargement est disponible après validation et livraison locale du site
 CSS_PORTAIL = '''*{box-sizing:border-box}body{margin:1rem auto;max-width:56rem;padding:0 1rem;
 font:1rem/1.6 system-ui,sans-serif;color:#18202a;background:#fafbfc}form,section{margin:1.5rem 0}
 form{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;border:1px solid #bbc5ce;padding:1rem;border-radius:.5rem}
+.champs-brief{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem}.champs-brief p{margin:0}
 input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea{min-height:6rem}
 button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
@@ -74,6 +81,7 @@ function clear() {
   $("summary").textContent = ""; $("dossier").textContent = "";
   $("download").hidden = true;
   $("workspace").hidden = true; $("login").hidden = false;
+  $("brief-mode").value = "simple"; modeBrief();
   status("Session locale fermée.");
 }
 function object(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -88,7 +96,30 @@ function editor(id, array) {
   if (array ? !Array.isArray(value) || value.length > 32 : !object(value)) throw Error();
   return value;
 }
+function modeBrief() {
+  if (!globalThis.crypto?.subtle) {
+    $("brief-mode").options[0].disabled = true;
+    $("brief-mode").value = "avance";
+  }
+  const avance = $("brief-mode").value === "avance";
+  $("brief-simple").hidden = avance; $("offre").disabled = avance;
+  $("brief-avance").hidden = !avance;
+  for (const id of ["faits", "sources", "exigences"]) $(id).disabled = !avance;
+}
+async function declaration() {
+  if ($("brief-mode").value === "avance") {
+    return {faits:editor("faits",true), sources:editor("sources",true), exigences:editor("exigences",true)};
+  }
+  const offre = $("offre").value.trim();
+  if (!offre || offre.length > 2000 || !globalThis.crypto?.subtle) throw Error();
+  const empreinte = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(offre));
+  const sha256 = Array.from(new Uint8Array(empreinte), octet => octet.toString(16).padStart(2, "0")).join("");
+  const source = "declaration-client";
+  return {faits:[{id:"offre-principale", cle:"offre", valeur:offre, source_id:source}],
+    sources:[{id:source, reference:"Déclaration du client dans le portail", sha256}], exigences:[]};
+}
 async function postResponse(path, payload, epoch, auth = true) {
+  if (epoch !== generation) throw Error();
   const headers = {"Content-Type":"application/json"};
   if (auth) {
     if (!session || !csrf) throw Error();
@@ -154,13 +185,22 @@ $("logout").addEventListener("click", () => {
     headers: {"Content-Type":"application/json", Authorization:"Bearer " + captured.session,
       "X-CSRF-Token":captured.csrf}, body:"{}"}).catch(() => {});
 });
+$("brief-mode").addEventListener("change", modeBrief);
+$("offre").addEventListener("input", () => $("offre").setCustomValidity(""));
+modeBrief();
 $("brief").addEventListener("submit", event => {
-  event.preventDefault(); return run(async epoch => {
+  event.preventDefault();
+  if ($("brief-mode").value === "simple" && !$("offre").value.trim()) {
+    $("offre").setCustomValidity("Décrivez l’offre principale du commerce.");
+    $("offre").reportValidity();
+    return;
+  }
+  return run(async epoch => {
     const id = identifier($("new-id").value);
     const pages = $("pages").value.split(",").map(value => identifier(value.trim()));
     if (pages.length < 1 || pages.length > 8 || new Set(pages).size !== pages.length) throw Error();
     const commande = {commande_id:id,commerce:{nom:$("nom").value,secteur:$("secteur").value},
-      objectif:$("objectif").value,pages,faits:editor("faits",true),sources:editor("sources",true),exigences:editor("exigences",true)};
+      objectif:$("objectif").value,pages, ...await declaration()};
     await show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch), epoch);
   });
 });
