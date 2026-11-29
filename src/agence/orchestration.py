@@ -14,6 +14,7 @@ from .design import THEME_PAR_DEFAUT, controler_palette
 from .sites import generer_site
 from .qualite import controler_site
 from .livraison import preparer_livraison
+from .plans_factuels import assembler_plans_factuels
 
 
 def _ouvrir(dossier):
@@ -122,6 +123,19 @@ def valider_faits(dossier, auteur, registre_sha256, acceptee):
 
 def soumettre_contenus(dossier, pages):
     d = _ouvrir(dossier); _etat(d, 'faits_valides')
+    return _soumettre_pages(d, pages)
+
+
+def soumettre_plans_factuels(dossier, dossier_sha256, plans):
+    d = _ouvrir(dossier); _etat(d, 'faits_valides')
+    if d['dossier_sha256'] != dossier_sha256:
+        raise ContratInvalide('dossier_obsolete')
+    pages, preuves = assembler_plans_factuels(d['brief'], plans)
+    d['pieces']['provenance_redaction'] = {**preuves, 'dossier_source_sha256': dossier_sha256}
+    return _soumettre_pages(d, pages)
+
+
+def _soumettre_pages(d, pages):
     generer_site(d['brief'], pages, THEME_PAR_DEFAUT)  # Pure schema validation only, no files emitted.
     d['pieces']['pages'] = deepcopy(pages)
     d['pieces']['pages_sha256'] = empreinte(pages)

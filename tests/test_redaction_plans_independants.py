@@ -9,9 +9,11 @@ from zipfile import ZipFile
 import pytest
 
 from src.agence.contrats import ContratInvalide, empreinte
+from src.agence.api_locale import ClientAgenceLocal
 from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
 from src.agence.design import THEME_PAR_DEFAUT
-from src.agence.orchestration import ouvrir_commande, soumettre_contenus, valider_contenus, valider_faits
+from src.agence.orchestration import ouvrir_commande, valider_contenus, valider_faits
+from src.agence.portail_http import ApplicationPortail, PortailPersistant
 from src.agence.suivi import DepotDossiers
 from src.brief_client import BriefClient
 from src.connecteur_llm import ClientAnthropicMessages, ConfigurationMessages
@@ -19,6 +21,7 @@ from src.contrats import Mission
 from src.redaction_factuelle import AgentRedacteurFactuel, CRITERE_FACTUEL
 from src.registre_faits import RegistreFaits
 from tests.proxy_simule import JETON_TEST, faux_proxy, message
+from tests.test_integration_agence_locale import HOST, request
 
 
 def groupes():
@@ -89,18 +92,15 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
         'offres': 'Prenez le temps de découvrir cette invitation.',
         'atelier': 'Savourez cette invitation à prendre le temps.',
     }
-    pages = []
+    plans = []
     for identifiant, invitation in invitations.items():
         resultat = asyncio.run(evaluer(groupe, 'temoin', invitation))
         assert resultat.controles_conformes, resultat.tentatives[0].controle.codes
         assert resultat.revue_humaine_requise and not resultat.publication_autorisee
-        document = resultat.tentatives[0].controle.document
-        pages.append({'id': identifiant, 'titre': identifiant.capitalize(), 'blocs': [
-            {'titre': document.titre, 'texte': '\n'.join((document.accroche, document.presentation, document.appel_action))},
-        ]})
-    assert len({page['blocs'][0]['texte'] for page in pages}) == 3
+        plans.append({'page_id': identifiant, 'plan': resultat.tentatives[0].texte_recu})
+    assert len({item['plan'] for item in plans}) == 3
 
-    for nom in ('dossiers', 'flux', 'livraisons'):
+    for nom in ('dossiers', 'flux', 'livraisons', 'comptes'):
         (tmp_path / nom).mkdir()
     dossiers = DepotDossiers(tmp_path / 'dossiers')
     sdk = ClientFluxWebLocal(dossiers, DepotFluxWeb(tmp_path / 'flux'), tmp_path / 'livraisons')
@@ -109,17 +109,49 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
         'commande_id': commande_id,
         'commerce': {'nom': groupe['nom'], 'secteur': groupe['type_commerce']},
         'objectif': 'Présenter un atelier fictif et son offre', 'pages': list(invitations),
-        'faits': [{'id': 'offre', 'cle': 'offre', 'valeur': groupe['offre'], 'source_id': 'declaration'}],
+        'faits': [{'id': 'offre', 'cle': 'offre', 'valeur': groupe['offre'], 'source_id': 'declaration'},
+                  {'id': 'ambiance', 'cle': 'ambiance', 'valeur': 'calme', 'source_id': 'declaration'}],
         'sources': [{'id': 'declaration', 'reference': 'Déclaration fictive', 'sha256': empreinte(groupe)}],
         'exigences': [],
     })
     dossiers.enregistrer(commande, 0)
-    with pytest.raises(ContratInvalide):
-        soumettre_contenus(commande, pages)
-    faits_valides = valider_faits(commande, 'operateur', commande['registre']['registre_sha256'], True)
-    dossiers.enregistrer(faits_valides, 1)
-    soumis = soumettre_contenus(faits_valides, pages)
-    dossiers.enregistrer(soumis, 2)
+    with PortailPersistant(ClientAgenceLocal(dossiers), str(tmp_path / 'comptes')) as portail:
+        secret = 'Phrase fictive pour le test local'
+        portail.ajouter_compte('operateur', 'operateur', secret, [])
+        portail.ajouter_compte('client-a', 'client', secret, [commande_id])
+        auth = {role: portail.authentifier(role, secret) for role in ('operateur', 'client-a')}
+        app = ApplicationPortail(portail, HOST)
+
+        def soumettre(dossier, plans_recus, acteur='operateur'):
+            jetons = auth[acteur]
+            statut, _, corps = request(app, '/api/executer', body=json.dumps({
+                'action': 'soumettre_plans_factuels', 'commande_id': commande_id,
+                'version_attendue': dossier['version'],
+                'donnees': {'dossier_sha256': dossier['dossier_sha256'], 'plans': plans_recus},
+            }).encode(), HTTP_AUTHORIZATION=f"Bearer {jetons['session']}", HTTP_X_CSRF_TOKEN=jetons['csrf'])
+            return statut, json.loads(corps)
+
+        assert soumettre(commande, plans)[0] == 400
+        faits_valides = valider_faits(commande, 'operateur', commande['registre']['registre_sha256'], True)
+        dossiers.enregistrer(faits_valides, 1)
+        assert soumettre(faits_valides, plans, 'client-a')[0] == 401
+        assert soumettre(faits_valides, plans[:-1])[0] == 400
+        assert soumettre(commande, plans)[0] == 400
+        assert soumettre({**faits_valides, 'dossier_sha256': commande['dossier_sha256']}, plans)[0] == 400
+        etranger = asyncio.run(evaluer({**groupe, 'nom': 'Autre atelier fictif'}, 'temoin'))
+        assert soumettre(faits_valides, [{**plans[0], 'plan': etranger.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
+        plan_refuse = asyncio.run(evaluer({**groupe, 'promesse': 'Livraison gratuite demain.'}, 'promesse'))
+        assert soumettre(faits_valides, [{**plans[0], 'plan': plan_refuse.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
+        assert dossiers.charger(commande_id) == faits_valides
+        statut, enregistre = soumettre(faits_valides, list(reversed(plans)))
+        assert statut == 200 and enregistre['etat'] == 'contenus_a_valider'
+        soumis = enregistre['dossier']
+    pages = soumis['pieces']['pages']
+    assert [page['id'] for page in pages] == list(invitations)
+    assert soumis['pieces']['provenance_redaction']['dossier_source_sha256'] == faits_valides['dossier_sha256']
+    assert soumis['pieces']['provenance_redaction']['plans_sha256'] == {
+        item['page_id']: hashlib.sha256(item['plan'].encode()).hexdigest() for item in plans
+    }
     seo = {page['id']: {'description': f"{groupe['nom']} — {page['titre']}"} for page in pages}
     with pytest.raises(ContratInvalide):
         sdk.preparer(commande_id, 3, THEME_PAR_DEFAUT, [], seo)

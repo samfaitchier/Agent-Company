@@ -19,6 +19,7 @@ _SCHEMAS = {
     'charger': set(),
     'valider_faits': {'auteur', 'registre_sha256', 'acceptee'},
     'soumettre_contenus': {'pages'},
+    'soumettre_plans_factuels': {'dossier_sha256', 'plans'},
     'valider_contenus': {'auteur', 'pages_sha256', 'acceptee'},
     'produire_site': {'theme'},
     'autoriser_livraison_locale': {'auteur', 'site_sha256', 'avis_visuel'},
@@ -86,6 +87,8 @@ class ClientAgenceLocal:
                     donnees['registre_sha256'], donnees['acceptee'])
             elif action == 'soumettre_contenus':
                 dossier = metier.soumettre_contenus(dossier, donnees['pages'])
+            elif action == 'soumettre_plans_factuels':
+                dossier = metier.soumettre_plans_factuels(dossier, donnees['dossier_sha256'], donnees['plans'])
             elif action == 'valider_contenus':
                 dossier = metier.valider_contenus(dossier, donnees['auteur'],
                     donnees['pages_sha256'], donnees['acceptee'])
