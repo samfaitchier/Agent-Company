@@ -48,6 +48,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <p id="summary"></p><div aria-live="polite"><p id="progression"></p><p id="etape-flux" hidden></p></div>
 <button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
+<form id="saisie-pages" aria-labelledby="saisie-pages-titre" hidden>
+<h3 id="saisie-pages-titre">Saisir les contenus des pages</h3><div id="champs-pages"></div>
+<button>Soumettre les pages pour validation</button></form>
 <section id="controle-final" aria-labelledby="controle-final-titre" hidden>
 <h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
 <div id="decision-finale" hidden>
@@ -94,6 +97,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
 #commandes-liste button{overflow-wrap:anywhere}#commandes-liste li+li{margin-top:.5rem}
 #controle-final-detail{overflow-wrap:anywhere}
+#champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
+#champs-pages label{display:grid;gap:.25rem;min-width:0}
+#champs-pages legend{overflow-wrap:anywhere}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
 @media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
 
@@ -134,6 +140,7 @@ function clear() {
   afficherEtapeFlux();
   $("download").hidden = true;
   $("prepare-site").hidden = true;
+  afficherSaisiePages();
   afficherControleFinal();
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
@@ -301,6 +308,28 @@ function afficherExamen(value) {
   $("review-no").textContent = `Refuser les ${sujet}`;
   $("review").hidden = false;
 }
+function afficherSaisiePages(brief) {
+  const form = $("saisie-pages"), champs = $("champs-pages");
+  form.hidden = true;
+  champs.replaceChildren();
+  if (!Array.isArray(brief?.pages) || !brief.pages.length || brief.pages.length > 8) return;
+  current.pages = brief.pages.map(id => {
+    const groupe = ajouterTexte(champs, "fieldset", "");
+    ajouterTexte(groupe, "legend", `Page ${id}`);
+    const champsPage = [["Titre de la page", "input", 200], ["Titre du bloc", "input", 200],
+                        ["Texte du bloc", "textarea", 10000]];
+    const [titre, titreBloc, texte] = champsPage.map(([nom, balise, maximum]) => {
+      const label = ajouterTexte(groupe, "label", nom);
+      const champ = ajouterTexte(label, balise, "");
+      champ.required = true;
+      champ.maxLength = maximum;
+      champ.addEventListener("input", () => champ.setCustomValidity(""));
+      return champ;
+    });
+    return {id, titre, titreBloc, texte};
+  });
+  form.hidden = false;
+}
 async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
@@ -315,6 +344,7 @@ async function show(value, epoch) {
   afficherEtapeFlux();
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
+  afficherSaisiePages(value.etat === "faits_valides" ? current.brief : null);
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   afficherControleFinal();
@@ -407,6 +437,27 @@ $("action").addEventListener("submit", event => {
   });
 });
 $("revision-objectif").addEventListener("input", event => event.target.setCustomValidity(""));
+$("saisie-pages").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!current?.pages || busy) return;
+  for (const {titre, titreBloc, texte} of current.pages) {
+    for (const champ of [titre, titreBloc, texte]) {
+      if (champ.value.trim()) continue;
+      champ.setCustomValidity("Renseignez ce champ.");
+      champ.reportValidity();
+      return;
+    }
+  }
+  return run(async epoch => {
+    const pages = current.pages.map(({id, titre, titreBloc, texte}) => ({
+      id, titre:titre.value, blocs:[{titre:titreBloc.value, texte:texte.value}],
+    }));
+    await show(await post("/api/executer", {action:"soumettre_contenus", commande_id:current.id,
+      version_attendue:current.version, donnees:{pages}}, epoch), epoch);
+    if (epoch === generation) $("status").focus();
+  }, "Pages soumises. Une validation des contenus est nécessaire.",
+     "Les pages n’ont pas pu être soumises. Copiez votre saisie avant de recharger le dossier.");
+});
 $("revision-form").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.brief || busy) return;

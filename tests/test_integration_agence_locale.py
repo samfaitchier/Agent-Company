@@ -192,7 +192,9 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert dossier("valider_faits", 1, {**decision_faits, "auteur": "operateur"}, "client-a")[0] == 401
         assert dossier("charger", 1, {}, "client-b")[0] == 401
         assert dossier("valider_faits", 1, decision_faits)[0] == 200
+        assert dossier("soumettre_contenus", 1, {"pages": pages}, "client-a")[0] == 400
         assert dossier("soumettre_contenus", 2, {"pages": pages})[0] == 200
+        assert dossier("charger", 3, {}, "client-a")[1]["etat"] == "contenus_a_valider"
         status, validation = dossier("valider_contenus", 3, {"pages_sha256": empreinte(pages), "acceptee": True})
         assert status == 200 and validation["version"] == 4
         assert dossier("charger", 4, {}, "client-a") == (200, validation)
