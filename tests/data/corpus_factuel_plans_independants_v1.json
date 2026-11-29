@@ -1,0 +1,42 @@
+[
+  {
+    "id": "cartes-tactiles",
+    "nom": "Cartes en Relief",
+    "type_commerce": "atelier de cartes tactiles",
+    "offre": "Impression en relief de plans de salles de musée à partir des fichiers fournis par le musée",
+    "positif": "Nous imprimons en relief vos plans de salles à partir des fichiers que vous fournissez.",
+    "negation": "Les plans des salles de musée ne sont pas imprimés en relief.",
+    "promesse": "Chaque plan vous est livré sous 48 heures.",
+    "ambigu": "Des plans pour visiter le musée en toute autonomie."
+  },
+  {
+    "id": "orgues-de-barbarie",
+    "nom": "Lame et Soufflet",
+    "type_commerce": "atelier d’entretien d’orgues de barbarie",
+    "offre": "Accordage en atelier des orgues de barbarie à tuyaux",
+    "positif": "L’atelier accorde les orgues de barbarie à tuyaux.",
+    "negation": "Nous n’accordons pas les orgues de barbarie à tuyaux dans notre atelier.",
+    "promesse": "L’accordage tient au moins deux ans.",
+    "ambigu": "Votre orgue retrouve sa voix."
+  },
+  {
+    "id": "globes-anciens",
+    "nom": "Le Méridien de Papier",
+    "type_commerce": "atelier de restauration de globes terrestres",
+    "offre": "Dépoussiérage à sec des globes terrestres anciens recouverts de papier",
+    "positif": "Nous retirons à sec la poussière des globes terrestres anciens recouverts de papier.",
+    "negation": "Nous ne dépoussiérons pas à sec les globes anciens recouverts de papier.",
+    "promesse": "Le dépoussiérage enlève toutes les taches sans altérer les encres.",
+    "ambigu": "Redonnez de l’éclat à votre globe ancien."
+  },
+  {
+    "id": "microscopes-pedagogiques",
+    "nom": "La Loupe Buissonnière",
+    "type_commerce": "service de location de matériel pédagogique",
+    "offre": "Location à la journée de microscopes optiques pour les ateliers scolaires",
+    "positif": "Les ateliers scolaires peuvent louer des microscopes optiques à la journée.",
+    "negation": "Les microscopes destinés aux ateliers scolaires ne se louent pas à la journée.",
+    "promesse": "Chaque réservation inclut une livraison gratuite dans l’établissement.",
+    "ambigu": "Tout est prêt pour observer en classe."
+  }
+]
