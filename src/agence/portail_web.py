@@ -97,6 +97,7 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <textarea id="revision-objectif" maxlength="2000" aria-describedby="revision-aide" required></textarea>
 <div id="revision-ambiance-zone" class="champs-brief" hidden>
 <label for="revision-ambiance">Ambiance</label><input id="revision-ambiance" maxlength="150" disabled>
+<label for="revision-offre">Offre principale</label><textarea id="revision-offre" maxlength="2000" required disabled></textarea>
 </div>
 <p id="revision-aide">Les faits devront être validés à nouveau et le ZIP précédent sera retiré du dossier courant.</p>
 <button>Enregistrer la révision</button>
@@ -232,16 +233,21 @@ async function sourceDeclaration(id, texte) {
 }
 async function afficherRevisionAmbiance(brief, epoch) {
   const champ = $("revision-ambiance");
+  const champOffre = $("revision-offre");
   $("revision-ambiance-zone").hidden = true;
   $("revision-titre").textContent = "Modifier l’objectif du brief";
   champ.disabled = true; champ.required = false; champ.value = "";
   champ.setCustomValidity("");
+  champOffre.disabled = true;
+  champOffre.value = "";
+  champOffre.setCustomValidity("");
   const offre = brief?.faits?.find(fait => fait.id === "offre-principale" && fait.cle === "offre"
     && fait.source_id === "declaration-client");
   const ambiance = brief?.faits?.find(fait => fait.id === "ambiance" && fait.cle === "ambiance"
     && fait.source_id === "declaration-ambiance");
   const nombre = ambiance ? 2 : 1;
-  if (!globalThis.crypto?.subtle || !offre || brief.faits.length !== nombre
+  if (!globalThis.crypto?.subtle || !offre || offre.valeur.length > 2000
+      || offre.valeur.includes("\r") || brief.faits.length !== nombre
       || brief.sources.length !== nombre || brief.exigences.length) return;
   if (ambiance && (ambiance.valeur.length > 150 || /[\r\n]/.test(ambiance.valeur))) return;
   try {
@@ -258,6 +264,8 @@ async function afficherRevisionAmbiance(brief, epoch) {
   champ.disabled = false;
   champ.required = Boolean(ambiance);
   champ.value = ambiance?.valeur ?? "";
+  champOffre.value = offre.valeur;
+  champOffre.disabled = false;
   current.ambiance = champ.value;
 }
 async function postResponse(path, payload, epoch, auth = true) {
@@ -591,6 +599,10 @@ $("action").addEventListener("submit", event => {
   });
 });
 $("revision-objectif").addEventListener("input", event => event.target.setCustomValidity(""));
+$("revision-offre").addEventListener("input", event => {
+  event.target.setCustomValidity("");
+  $("revision-objectif").setCustomValidity("");
+});
 $("revision-ambiance").addEventListener("input", event => {
   event.target.setCustomValidity("");
   $("revision-objectif").setCustomValidity("");
@@ -640,12 +652,21 @@ $("revision-form").addEventListener("submit", event => {
   if (!current?.brief || busy) return;
   const champ = $("revision-objectif");
   const objectif = champ.value;
+  const champOffre = $("revision-offre");
+  const offre = champOffre.value.trim();
+  const offreModifiee = !champOffre.disabled
+    && offre !== current.brief.faits.find(fait => fait.id === "offre-principale").valeur;
   const champAmbiance = $("revision-ambiance");
   const ambiance = champAmbiance.value.trim();
   const ambianceModifiee = !champAmbiance.disabled && ambiance !== current.ambiance;
-  if (!objectif.trim() || (objectif === current.brief.objectif && !ambianceModifiee)) {
+  if (!objectif.trim() || (objectif === current.brief.objectif && !offreModifiee && !ambianceModifiee)) {
     champ.setCustomValidity("Modifiez au moins un champ du brief.");
     champ.reportValidity();
+    return;
+  }
+  if (offreModifiee && (!offre || offre.length > 2000)) {
+    champOffre.setCustomValidity("Renseignez une offre de 2 000 caractères au maximum.");
+    champOffre.reportValidity();
     return;
   }
   if (ambianceModifiee && (!ambiance || ambiance.length > 150)) {
@@ -655,6 +676,11 @@ $("revision-form").addEventListener("submit", event => {
   }
   return run(async epoch => {
     const commande = {...current.brief, objectif};
+    if (offreModifiee) {
+      const source = await sourceDeclaration("declaration-client", offre);
+      commande.faits = commande.faits.map(fait => fait.id === "offre-principale" ? {...fait, valeur:offre} : fait);
+      commande.sources = commande.sources.map(element => element.id === source.id ? source : element);
+    }
     if (ambianceModifiee) {
       const fait = {id:"ambiance", cle:"ambiance", valeur:ambiance, source_id:"declaration-ambiance"};
       const source = await sourceDeclaration(fait.source_id, ambiance);
