@@ -30,7 +30,8 @@ _MAX_CONFIG_BYTES = 5 * 1024 * 1024
 _MAX_TOTAL_BYTES = 200 * 1024 * 1024
 _MAX_DEPTH = 16
 _KNOWN_CONFIG_KEYS = frozenset({'theme', 'placements', 'seo', 'contact'})
-_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer', 'telecharger'})
+_ACTIONS_INCIDENTS = frozenset({'charger_incidents_zip', 'signaler_incident_zip', 'resoudre_incident_zip'})
+_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer', 'telecharger'}) | _ACTIONS_INCIDENTS
 
 
 def _validate_config_value(value, depth=0):
@@ -159,7 +160,7 @@ class ServiceFluxPortail:
         identifiant(commande_id)
 
         if role == 'client':
-            if action not in ('charger', 'telecharger'):
+            if action not in ('charger', 'telecharger', 'charger_incidents_zip'):
                 raise ContratInvalide('action_interdite')
             if commande_id not in commandes_assoc:
                 raise ContratInvalide('commande_inconnue')
@@ -172,13 +173,25 @@ class ServiceFluxPortail:
         if type(donnees) is not dict:
             raise ContratInvalide('donnees_invalides')
 
+        if action == 'charger_incidents_zip':
+            enveloppe(donnees, set())
+            return self._client.charger_incidents(commande_id, version_dossier, version_flux)
+        if action == 'signaler_incident_zip':
+            enveloppe(donnees, {'revision_attendue', 'incident_id', 'categorie', 'resume'})
+            return self._client.signaler_incident(commande_id, version_dossier, version_flux,
+                                                 auteur=actor_id, **donnees)
+        if action == 'resoudre_incident_zip':
+            enveloppe(donnees, {'revision_attendue', 'incident_id', 'preuve_sha256'})
+            return self._client.resoudre_incident(commande_id, version_dossier, version_flux,
+                                                 auteur=actor_id, **donnees)
+
         if action == 'telecharger':
             if donnees != {}:
                 raise ContratInvalide('donnees_invalides')
             return self._client.telecharger(commande_id, version_dossier, version_flux)
 
         if action == 'charger':
-            if (not set(donnees) <= {'inclure_preparation', 'inclure_controle'}
+            if (not set(donnees) <= {'inclure_preparation', 'inclure_controle', 'inclure_suivi'}
                     or any(option is not True for option in donnees.values())):
                 raise ContratInvalide('donnees_invalides')
             inclure_preparation = donnees.get('inclure_preparation', False)
@@ -205,6 +218,8 @@ class ServiceFluxPortail:
                                   archive=flux['etat'] == 'livre_local' and flux['livraison']['archive'] is not None)
             if donnees.get('inclure_controle') and role != 'client':
                 resultat['controle_final'] = flux['accord']
+            if donnees.get('inclure_suivi') and self._client._incidents is not None and resultat.get('archive_disponible'):
+                resultat['suivi_zip_disponible'] = True
             return resultat
 
         elif action == 'preparer':
@@ -274,9 +289,12 @@ class ServiceFluxPortail:
             try:
                 updated = self._client.livrer(commande_id, version_dossier, version_flux,
                                               livraison_id, archive=archive)
-                return self._metadata(commande_id, dossier['version'], updated['version'], updated['etat'],
+                resultat = self._metadata(commande_id, dossier['version'], updated['version'], updated['etat'],
                                       updated['flux_sha256'], updated['paquet_sha256'], len(updated['paquet_manifeste']),
                                       archive=updated['livraison']['archive'] is not None)
+                if self._client._incidents is not None and resultat.get('archive_disponible'):
+                    resultat['suivi_zip_disponible'] = True
+                return resultat
             except ContratInvalide as exc:
                 if exc.args == ('livraison_effectuee_persistance_refusee',):
                     raise
@@ -306,12 +324,12 @@ class ApplicationFluxWeb:
         self._owner = threading.get_ident()
 
     @staticmethod
-    def _response(start, status, value):
+    def _response(start, status, value, *, suivi=False):
         reasons = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden',
                    404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict',
                    413: 'Payload Too Large', 415: 'Unsupported Media Type', 500: 'Internal Server Error'}
-        payload = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(',', ':')).encode('ascii')
-        if len(payload) > 4096:
+        payload = json.dumps(value, ensure_ascii=not suivi, allow_nan=False, separators=(',', ':')).encode('utf-8')
+        if len(payload) > (1024 * 1024 if suivi else 4096):
             status = 500
             payload = b'{"erreur":"reponse_trop_grosse"}'
         headers = [('Content-Type', 'application/json; charset=utf-8'), ('Cache-Control', 'no-store'),
@@ -369,6 +387,8 @@ class ApplicationFluxWeb:
             except ContratInvalide as exc:
                 if exc.args == ('auth_refusee',):
                     return respond(401, {'erreur': 'auth_refusee'})
+                if exc.args == ('conflit_incidents',):
+                    return respond(409, {'erreur': 'conflit_incidents'})
                 if exc.args in (('version_obsolete',), ('conflit_version',),
                                 ('rapprochement_livraison_requis',)):
                     return respond(409, {'erreur': 'conflit_version'})
@@ -381,7 +401,7 @@ class ApplicationFluxWeb:
                     ('Content-Disposition', 'attachment; filename="site.zip"'), ('Cache-Control', 'no-store'),
                     ('X-Content-Type-Options', 'nosniff'), ('Content-Length', str(len(result)))])
                 return [result]
-            return respond(200, result)
+            return self._response(start_response, 200, result, suivi=data['action'] in _ACTIONS_INCIDENTS)
         except ContratInvalide:
             return respond(400, {'erreur': 'requete_invalide'})
         except Exception:

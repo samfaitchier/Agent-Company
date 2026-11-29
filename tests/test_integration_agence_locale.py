@@ -396,15 +396,16 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         ordre = commande["commande_id"]
         portal.ajouter_compte("operateur", "operateur", secret, [])
         portal.ajouter_compte("client-a", "client", secret, [ordre])
-        auth = {actor: portal.authentifier(actor, secret) for actor in ("operateur", "client-a")}
+        portal.ajouter_compte("client-b", "client", secret, [])
+        auth = {actor: portal.authentifier(actor, secret) for actor in ("operateur", "client-a", "client-b")}
         app = ApplicationFluxWeb(ServiceFluxPortail(portal, sdk, {}), HOST)
 
-        def flux(action, version, donnees, *, actor="operateur", version_flux=0):
+        def flux(action, version, donnees, *, actor="operateur", version_flux=0, csrf=None):
             return request(app, "/api/flux", body=json.dumps({
                 "action": action, "commande_id": ordre, "version_dossier": version,
                 "version_flux": version_flux, "donnees": donnees,
             }).encode(), HTTP_AUTHORIZATION=f"Bearer {auth[actor]['session']}",
-                HTTP_X_CSRF_TOKEN=auth[actor]["csrf"])
+                HTTP_X_CSRF_TOKEN=auth[actor]["csrf"] if csrf is None else csrf)
 
         choix = {"configuration_par_defaut": True}
         option = {"inclure_preparation": True}
@@ -443,8 +444,22 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
             assert b"<form" not in archive.read("accueil.html")
         params = (ordre, 4, 3)
         assert sdk.charger_incidents(*params) == {'revision': 0, 'incidents': []}
-        suivi = sdk.signaler_incident(*params, 0, 'zip-mobile', 'affichage', 'Affichage fictif', 'operateur')
+        opt = flux('charger', 4, {'inclure_suivi': True}, actor='client-a', version_flux=3)
+        assert opt[0] == 200 and json.loads(opt[2])['suivi_zip_disponible'] is True
+        signalement = {'revision_attendue': 0, 'incident_id': 'zip-mobile',
+                       'categorie': 'affichage', 'resume': '🧪' * 1500}
+        assert flux('signaler_incident_zip', 4, signalement, actor='client-a', version_flux=3)[0] == 400
+        assert flux('signaler_incident_zip', 4, {**signalement, 'auteur': 'client-a'}, version_flux=3)[0] == 400
+        statut, _, corps = flux('signaler_incident_zip', 4, signalement, version_flux=3)
+        assert statut == 200 and len(corps) > 4096
+        suivi = json.loads(corps)
+        assert suivi['incidents'][0]['auteur'] == 'operateur'
         assert suivi['revision'] == 1
+        statut, _, corps = flux('charger_incidents_zip', 4, {}, actor='client-a', version_flux=3)
+        assert statut == 200 and json.loads(corps) == suivi
+        assert flux('charger_incidents_zip', 4, {}, actor='client-b', version_flux=3)[0] == 400
+        assert flux('charger_incidents_zip', 4, {}, actor='client-a', version_flux=3, csrf=auth['client-b']['csrf'])[0] == 401
+        assert flux('signaler_incident_zip', 4, signalement, version_flux=3)[0] == 409
         with pytest.raises(ContratInvalide, match='conflit_incidents'):
             sdk.signaler_incident(*params, 0, 'autre', 'contenu', 'Conflit fictif', 'operateur')
         chemin_db = tmp_path / 'incidents' / 'incidents-zip.sqlite3'
@@ -458,7 +473,10 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         with sqlite3.connect(chemin_db) as connexion:
             connexion.execute('DROP TRIGGER refuser_resolution')
         connexion.close()
-        resolution = sdk.resoudre_incident(*params, 1, 'zip-mobile', 'b' * 64, 'operateur')
+        statut, _, corps = flux('resoudre_incident_zip', 4, {'revision_attendue': 1,
+            'incident_id': 'zip-mobile', 'preuve_sha256': 'b' * 64}, version_flux=3)
+        assert statut == 200
+        resolution = json.loads(corps)
         assert resolution['revision'] == 2 and resolution['incidents'][0]['statut'] == 'resolution_declaree'
         assert ClientFluxWebLocal(sources, depot, tmp_path / 'livraisons',
                                   racine_incidents=tmp_path / 'incidents').charger_incidents(*params) == resolution

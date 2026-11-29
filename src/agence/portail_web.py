@@ -69,6 +69,22 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <section id="suivi-incidents" aria-labelledby="suivi-incidents-titre" hidden>
 <h3 id="suivi-incidents-titre">Suivi des incidents</h3><p>Livraison historique du dossier.</p>
 <div id="incidents-detail"></div></section>
+<section id="suivi-zip" aria-labelledby="suivi-zip-titre" hidden>
+<h3 id="suivi-zip-titre">Incidents de la livraison ZIP</h3>
+<button type="button" id="charger-suivi-zip">Actualiser le suivi ZIP</button><div id="incidents-zip-detail"></div>
+<form id="signaler-zip" hidden>
+<label for="incident-zip-id">Identifiant de l’incident</label><input id="incident-zip-id" required maxlength="48">
+<label for="incident-zip-categorie">Catégorie</label><select id="incident-zip-categorie">
+<option value="affichage">Affichage</option><option value="contenu">Contenu</option>
+<option value="accessibilite">Accessibilité</option><option value="securite">Sécurité</option>
+<option value="disponibilite">Disponibilité</option></select>
+<label for="incident-zip-resume">Résumé</label><textarea id="incident-zip-resume" required maxlength="2000"></textarea>
+<button>Signaler l’incident</button></form>
+<form id="resoudre-zip" hidden>
+<label for="resolution-zip-id">Incident ouvert</label><select id="resolution-zip-id" required></select>
+<label for="resolution-zip-preuve">Empreinte SHA-256 de la preuve</label>
+<input id="resolution-zip-preuve" required pattern="[a-f0-9]{64}" maxlength="64">
+<button>Déclarer la résolution</button></form></section>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
@@ -108,7 +124,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
 #commandes-liste button{overflow-wrap:anywhere}#commandes-liste li+li{margin-top:.5rem}
 #controle-final-detail{overflow-wrap:anywhere}
-#incidents-detail{overflow-wrap:anywhere}#incidents-detail p{white-space:pre-wrap}
+#incidents-detail,#incidents-zip-detail{overflow-wrap:anywhere}
+#incidents-detail p,#incidents-zip-detail p{white-space:pre-wrap}
 #champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
 #champs-pages label{display:grid;gap:.25rem;min-width:0}
 #champs-pages legend{overflow-wrap:anywhere}
@@ -159,6 +176,7 @@ function clear() {
   afficherImportPlans();
   afficherControleFinal();
   afficherIncidents();
+  reinitialiserSuiviZip();
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
   $("revision-objectif").setCustomValidity("");
@@ -276,7 +294,11 @@ function afficherIncidents(dossier) {
   zone.hidden = true;
   detail.replaceChildren();
   if (dossier?.etat !== "livre_local") return;
-  const incidents = dossier.pieces.incidents ?? [];
+  rendreIncidents(detail, dossier.pieces.incidents ?? []);
+  zone.hidden = false;
+}
+function rendreIncidents(detail, incidents) {
+  detail.replaceChildren();
   if (!incidents.length) ajouterTexte(detail, "p", "Aucun incident signalé dans ce dossier.");
   else {
     const categories = {contenu:"Contenu", affichage:"Affichage", accessibilite:"Accessibilité",
@@ -291,7 +313,28 @@ function afficherIncidents(dossier) {
       if (resolu) ajouterTexte(item, "p", `Empreinte de la preuve : ${incident.preuve_resolution}`);
     }
   }
-  zone.hidden = false;
+}
+function reinitialiserSuiviZip() {
+  $("suivi-zip").hidden = true;
+  $("incidents-zip-detail").replaceChildren();
+  $("signaler-zip").reset(); $("signaler-zip").hidden = true;
+  $("resoudre-zip").reset(); $("resoudre-zip").hidden = true;
+  $("resolution-zip-id").replaceChildren();
+}
+function afficherSuiviZip(suivi) {
+  if (!Number.isSafeInteger(suivi.revision) || suivi.revision < 0 || !Array.isArray(suivi.incidents)) throw Error();
+  current.revisionIncidents = suivi.revision;
+  rendreIncidents($("incidents-zip-detail"), suivi.incidents);
+  $("signaler-zip").hidden = !compteEquipe;
+  const choix = $("resolution-zip-id");
+  const selection = choix.value;
+  choix.replaceChildren();
+  for (const incident of suivi.incidents.filter(incident => incident.statut === "ouvert")) {
+    ajouterTexte(choix, "option", incident.id).value = incident.id;
+  }
+  if (Array.from(choix.options).some(option => option.value === selection)) choix.value = selection;
+  else $("resolution-zip-preuve").value = "";
+  $("resoudre-zip").hidden = !compteEquipe || !choix.options.length;
 }
 async function afficherCommandes(epoch) {
   const zone = $("mes-commandes"), liste = $("commandes-liste"), etat = $("commandes-etat");
@@ -400,6 +443,7 @@ async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
+  reinitialiserSuiviZip();
   if (typeof value.dossier_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.dossier_sha256)) {
     current.empreinte = value.dossier_sha256;
   }
@@ -424,7 +468,7 @@ async function show(value, epoch) {
   try {
     const flux = await post("/api/flux", {action: "charger", commande_id: current.id,
       version_dossier: current.version, version_flux: null,
-      donnees: {inclure_preparation:true, inclure_controle:true}}, epoch);
+      donnees: {inclure_preparation:true, inclure_controle:true, inclure_suivi:true}}, epoch);
     if (epoch !== generation) return;
     afficherControleFinal(flux);
     let etape = etapesFlux.get(flux.etat) ?? "";
@@ -438,6 +482,7 @@ async function show(value, epoch) {
     if (epoch === generation && flux.archive_disponible === true && Number.isSafeInteger(flux.version_flux)) {
       current.versionFlux = flux.version_flux;
       $("download").hidden = false;
+      $("suivi-zip").hidden = flux.suivi_zip_disponible !== true;
       etape = "Le site est livré. Le ZIP est disponible.";
     }
     afficherEtapeFlux(etape);
@@ -595,6 +640,28 @@ function telechargerBlob(blob, nom) {
   link.click(); link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+async function agirSurSuiviZip(action, donnees, epoch) {
+  if (!current?.versionFlux || $("suivi-zip").hidden) throw Error();
+  const suivi = await post("/api/flux", {action, commande_id:current.id, version_dossier:current.version,
+    version_flux:current.versionFlux, donnees}, epoch);
+  if (epoch === generation) afficherSuiviZip(suivi);
+}
+$("charger-suivi-zip").addEventListener("click", () => run(
+  epoch => agirSurSuiviZip("charger_incidents_zip", {}, epoch), "Suivi ZIP actualisé.", "Le suivi ZIP ne peut pas être lu."));
+$("resolution-zip-id").addEventListener("change", () => { $("resolution-zip-preuve").value = ""; });
+for (const [formulaire, action] of [["signaler-zip", "signaler_incident_zip"], ["resoudre-zip", "resoudre_incident_zip"]]) {
+  $(formulaire).addEventListener("submit", event => {
+    event.preventDefault();
+    return run(async epoch => {
+      if (!compteEquipe || $(formulaire).hidden || !Number.isSafeInteger(current?.revisionIncidents)) throw Error();
+      const donnees = formulaire === "signaler-zip" ? {incident_id:identifier($("incident-zip-id").value),
+        categorie:$("incident-zip-categorie").value, resume:$("incident-zip-resume").value}
+        : {incident_id:identifier($("resolution-zip-id").value), preuve_sha256:$("resolution-zip-preuve").value};
+      await agirSurSuiviZip(action, {...donnees, revision_attendue:current.revisionIncidents}, epoch);
+      if (epoch === generation) { $(formulaire).reset(); $("status").focus(); }
+    }, "Suivi ZIP enregistré.", "Le résultat n’a pas pu être confirmé. Actualisez le suivi ZIP avant de réessayer.");
+  });
+}
 $("prepare-site").addEventListener("click", () => run(async epoch => {
   if (!current?.modePreparation) throw Error();
   const donnees = current.modePreparation === "standard" ? {configuration_par_defaut:true} : {};
@@ -623,6 +690,7 @@ $("livrer-zip").addEventListener("click", () => run(async epoch => {
   afficherEtapeFlux("Le site est livré. Le ZIP est disponible.");
   current.versionFlux = flux.version_flux;
   $("download").hidden = false;
+  $("suivi-zip").hidden = flux.suivi_zip_disponible !== true;
 }, "Livraison locale enregistrée. Le ZIP est disponible.",
    "La livraison a échoué ou reste à confirmer. Rechargez le dossier."));
 $("avis-visuel").addEventListener("change", event => {
