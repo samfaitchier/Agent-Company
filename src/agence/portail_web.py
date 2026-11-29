@@ -46,7 +46,7 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="load-version">Version connue (facultatif)</label><input id="load-version" inputmode="numeric" maxlength="16" aria-describedby="load-version-aide">
 <p id="load-version-aide">Laissez ce champ vide pour charger la version courante.</p>
 <button>Charger</button></form>
-<section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
+<section aria-labelledby="dossier-title"><h2 id="dossier-title" tabindex="-1">Dossier courant</h2>
 <p id="summary"></p><div aria-live="polite"><p id="progression"></p><p id="etape-flux" hidden></p></div>
 <button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
@@ -542,6 +542,7 @@ $("load").addEventListener("submit", event => {
     const versionConnue = $("load-version").value;
     await show(await post("/api/executer", {action:"charger",commande_id:identifier($("load-id").value),
       version_attendue:versionConnue === "" ? null : version(versionConnue),donnees:{}}, epoch), epoch);
+    if (epoch === generation) $("dossier-title").focus();
   });
 });
 $("action").addEventListener("submit", event => {
