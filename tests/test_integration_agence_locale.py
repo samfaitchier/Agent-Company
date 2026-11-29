@@ -177,10 +177,16 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert request(app, "/", method="GET", HTTP_HOST="test.invalid")[0] in (400, 403)
 
         incomplete = {**commande, "commerce": {"nom": "", "secteur": "fleuriste"}}
+        assert appel("/api/commandes", {}, "client-a") == (200, {"commandes": []})
         assert dossier("ouvrir", 0, incomplete, "client-a")[0] == 400
         assert not list(source_root.iterdir())
         status, initial = dossier("ouvrir", 0, commande, "client-a")
         assert status == 200 and initial["version"] == 1
+        assert appel("/api/commandes", {}, "client-a") == (200, {"commandes": [order]})
+        assert appel("/api/commandes", {}, "client-b") == (200, {"commandes": []})
+        assert appel("/api/commandes", {}, "operateur") == (200, {"commandes": None})
+        assert appel("/api/commandes", {"id": "client-a"}, "client-b")[0] == 400
+        assert appel("/api/commandes", {}, "client-a", auth["client-b"]["csrf"])[0] == 401
         decision_faits = {"registre_sha256": initial["dossier"]["registre"]["registre_sha256"],
                           "acceptee": True}
         assert dossier("valider_faits", 1, {**decision_faits, "auteur": "operateur"}, "client-a")[0] == 401

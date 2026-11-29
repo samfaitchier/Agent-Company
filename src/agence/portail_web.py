@@ -36,6 +36,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="exigences">Exigences : tableau JSON, 32 maximum</label><textarea id="exigences" maxlength="32768" required disabled></textarea>
 </div>
 <button>Ouvrir la commande</button></form>
+<section id="mes-commandes" aria-labelledby="mes-commandes-titre" hidden>
+<h2 id="mes-commandes-titre">Mes commandes</h2>
+<p id="commandes-etat" role="status"></p><ul id="commandes-liste"></ul></section>
 <form id="load"><h2>Commande existante</h2>
 <label for="load-id">Identifiant</label><input id="load-id" maxlength="48" required>
 <label for="load-version">Version connue (facultatif)</label><input id="load-version" inputmode="numeric" maxlength="16" aria-describedby="load-version-aide">
@@ -82,6 +85,7 @@ input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea
 button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
+#commandes-liste button{overflow-wrap:anywhere}#commandes-liste li+li{margin-top:.5rem}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
 @media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
 
@@ -125,6 +129,9 @@ function clear() {
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
   $("revision-objectif").setCustomValidity("");
+  $("mes-commandes").hidden = true;
+  $("commandes-etat").textContent = "";
+  $("commandes-liste").replaceChildren();
   $("workspace").hidden = true; $("login").hidden = false;
   $("brief-mode").value = "simple"; modeBrief();
   status("Session locale fermée.");
@@ -189,6 +196,32 @@ function ajouterTexte(conteneur, balise, texte) {
   element.textContent = texte;
   conteneur.append(element);
   return element;
+}
+async function afficherCommandes(epoch) {
+  const zone = $("mes-commandes"), liste = $("commandes-liste"), etat = $("commandes-etat");
+  try {
+    const {commandes} = await post("/api/commandes", {}, epoch);
+    if (epoch !== generation || commandes === null) return;
+    if (!Array.isArray(commandes) || commandes.length > 128) throw Error();
+    commandes.forEach(identifier);
+    liste.replaceChildren();
+    for (const id of commandes) {
+      const bouton = ajouterTexte(ajouterTexte(liste, "li", ""), "button", `Charger ${id}`);
+      bouton.type = "button";
+      bouton.addEventListener("click", () => {
+        if (busy) return;
+        $("load-id").value = id;
+        $("load-version").value = "";
+        $("load").requestSubmit();
+      });
+    }
+    zone.hidden = false;
+    etat.textContent = commandes.length ? "" : "Aucune commande associée à votre compte.";
+  } catch {
+    if (epoch !== generation) return;
+    zone.hidden = false;
+    etat.textContent = "La liste des commandes est indisponible.";
+  }
 }
 function afficherExamen(value) {
   const zone = $("review-content");
@@ -279,6 +312,7 @@ $("login").addEventListener("submit", event => {
     $("login").hidden = true; $("workspace").hidden = false;
     $("faits").value = "[]"; $("sources").value = "[]"; $("exigences").value = "[]"; $("action-data").value = "{}";
     $("new-id").focus();
+    await afficherCommandes(epoch);
   });
 });
 $("logout").addEventListener("click", () => {
@@ -305,6 +339,7 @@ $("brief").addEventListener("submit", event => {
     const commande = {commande_id:id,commerce:{nom:$("nom").value,secteur:$("secteur").value},
       objectif:$("objectif").value,pages, ...await declaration()};
     await show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch), epoch);
+    if (epoch === generation) await afficherCommandes(epoch);
   });
 });
 $("load").addEventListener("submit", event => {

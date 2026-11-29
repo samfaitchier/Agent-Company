@@ -12,7 +12,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from .contrats import ContratInvalide, identifiant
+from .contrats import ContratInvalide, enveloppe, identifiant
 from .stockage_comptes import StockageComptes
 from .portail import ServicePortail, _refus, _jeton
 
@@ -176,7 +176,7 @@ class ApplicationPortail:
             if environ.get('REQUEST_METHOD') != 'POST':
                 return respond(405, {'erreur': 'methode_interdite'})
             path = environ.get('PATH_INFO')
-            if path not in ('/api/connexion', '/api/executer', '/api/deconnexion'):
+            if path not in ('/api/connexion', '/api/executer', '/api/deconnexion', '/api/commandes'):
                 return respond(404, {'erreur': 'route_inconnue'})
             origin = environ.get('HTTP_ORIGIN')
             if (type(origin) is not str or any(ord(c) < 33 or ord(c) > 126 for c in origin)
@@ -221,6 +221,9 @@ class ApplicationPortail:
                         _refus()
                     self._portail.revoquer(session)
                     result = {'ok': True}
+                elif path == '/api/commandes':
+                    enveloppe(data, set())
+                    result = {'commandes': self._portail.lister_commandes(session, csrf)}
                 else:
                     result = self._portail.executer(session, csrf, data)
             except ContratInvalide as exc:

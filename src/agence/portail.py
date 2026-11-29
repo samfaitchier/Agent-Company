@@ -146,6 +146,13 @@ class ServicePortail:
         cle, _ = self._session(session)
         del self._sessions[cle]
 
+    def lister_commandes(self, session, csrf):
+        _, active = self._session(session)
+        if not hmac.compare_digest(_jeton(csrf), active['csrf_sha']):
+            _refus()
+        compte = self._comptes[active['id']]
+        return sorted(compte['commandes']) if compte['role'] == 'client' else None
+
     def executer(self, session, csrf, requete):
         _, active = self._session(session)
         if not hmac.compare_digest(_jeton(csrf), active['csrf_sha']):
