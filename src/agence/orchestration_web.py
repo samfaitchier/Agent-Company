@@ -108,7 +108,10 @@ def _source(dossier):
 
 
 def _configuration(encoded):
-    enveloppe(encoded, _CONFIG_KEYS)
+    enveloppe(encoded, _CONFIG_KEYS, {'version_rendu'})
+    version_rendu = encoded.get('version_rendu', 1)
+    if type(version_rendu) is not int or version_rendu not in (1, 2):
+        raise ContratInvalide('version_rendu_invalide')
     if type(encoded['placements']) is not list or len(encoded['placements']) > 32:
         raise ContratInvalide('placements_invalides')
     decoded = _copy(encoded)
@@ -125,6 +128,7 @@ def _configuration(encoded):
         place['contenu'] = raw
         placements.append(place)
     decoded['placements'] = placements
+    decoded['version_rendu'] = version_rendu
     return decoded
 
 
@@ -266,7 +270,7 @@ def preparer_flux_web(dossier, theme, placements, seo, contact=None):
         value = {key: _copy(other) for key, other in item.items() if key != 'contenu'}
         value['contenu_b64'] = base64.b64encode(raw).decode('ascii')
         encoded.append(value)
-    config = {'theme': _copy(theme), 'placements': encoded,
+    config = {'theme': _copy(theme), 'placements': encoded, 'version_rendu': 2,
               'seo': _copy(seo), 'contact': _copy(contact)}
     package = _package(d, config)
     flux = {'version': 1, 'commande_id': d['commande_id'], 'dossier_version': d['version'],

@@ -20,7 +20,7 @@ from src.agence.livraison_binaire import verifier_livraison_web
 from src.agence.portail_flux import ApplicationFluxWeb, ServiceFluxPortail, router_flux
 from src.agence.portail_http import ApplicationPortail, PortailPersistant
 from src.agence.portail_web import ApplicationPortailWeb
-from src.agence.qualite_web import controler_paquet_final
+from src.agence.qualite_web import controler_paquet_final, verifier_reproductibilite
 from src.agence.suivi import DepotDossiers
 from src.agence.web_complet import construire_site_complet, preparer_paquet_web
 
@@ -198,6 +198,19 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert quality["conforme_statiquement"], quality["controles"]
         assert b"Description fictive accueil" in package["fichiers"]["accueil.html"]
         assert b'action="/contact"' in package["fichiers"]["accueil.html"]
+        for page_id in commande["pages"]:
+            html = package["fichiers"][f"{page_id}.html"]
+            assert b'href="#principal"' in html
+            assert b'<main id="principal" tabindex="-1">' in html
+            assert html.count(b'aria-current="page"') == 1
+            assert f'href="{page_id}.html" aria-current="page"'.encode() in html
+        historique_site = construire_site_complet(valide["brief"], pages, **config, version_rendu=1)
+        assert '<main><h1>' in historique_site["fichiers_textes"]["accueil.html"]
+        assert 'aria-current' not in historique_site["fichiers_textes"]["accueil.html"]
+        preuve_actuelle = verifier_reproductibilite(valide, config)
+        preuve_historique = verifier_reproductibilite(valide, {**config, "version_rendu": 1})
+        assert preuve_actuelle["reproductible"] and preuve_historique["reproductible"]
+        assert preuve_actuelle["paquet_sha256"] != preuve_historique["paquet_sha256"]
 
         assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})

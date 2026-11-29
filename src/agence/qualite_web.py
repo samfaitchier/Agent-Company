@@ -303,7 +303,7 @@ def verifier_reproductibilite(dossier, configuration):
     d = _ouvrir(dossier)
     if d['etat'] not in {'contenus_valides', 'site_controle', 'livrable_local', 'livre_local'}:
         raise ContratInvalide('source_non_validee')
-    enveloppe(configuration, {'theme', 'placements', 'seo', 'contact'})
+    enveloppe(configuration, {'theme', 'placements', 'seo', 'contact'}, {'version_rendu'})
     packages = [preparer_paquet_web(construire_site_complet(deepcopy(d['brief']),
                 deepcopy(d['pieces']['pages']), **deepcopy(configuration))) for _ in range(2)]
     return {'reproductible': packages[0]['fichiers'] == packages[1]['fichiers']

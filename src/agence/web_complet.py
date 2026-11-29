@@ -90,11 +90,13 @@ def _construire_formulaire_contact(valeurs=None, erreurs=None):
 
 # --- Main site construction ---
 
-def construire_site_complet(brief, pages, theme, placements, seo, contact=None):
+def construire_site_complet(brief, pages, theme, placements, seo, contact=None, *, version_rendu=2):
     """Build complete site with media, SEO meta, robots noindex, and optional contact form.
 
     Returns same three keys as assembler_medias: fichiers_textes, fichiers_binaires, medias.
     """
+    if type(version_rendu) is not int or version_rendu not in (1, 2):
+        raise ContratInvalide('version_rendu_invalide')
     # Validate inputs
     if not analyser_commande(brief)['valide']:
         raise ContratInvalide('brief_incomplet')
@@ -108,12 +110,23 @@ def construire_site_complet(brief, pages, theme, placements, seo, contact=None):
     fichiers_binaires = site['fichiers_binaires']
     medias = site['medias']
 
+    if version_rendu == 2:
+        fichiers_textes['assets/style.css'] += (
+            '.lien-contenu{position:absolute;top:1rem;left:-10000px;padding:.5rem;background:inherit}'
+            '.lien-contenu:focus{left:1rem;z-index:1}nav a[aria-current="page"]{font-weight:700}'
+        )
+
     # Inject SEO meta description and robots noindex,nofollow into each HTML page
     for pid in page_ids:
         html_key = pid + '.html'
         if html_key not in fichiers_textes:
             raise ContratInvalide('structure_invalide')
         html = fichiers_textes[html_key]
+        if version_rendu == 2:
+            html = html.replace('<body><header>', '<body><a class="lien-contenu" href="#principal">'
+                                'Aller au contenu</a><header>', 1)
+            html = html.replace('<main>', '<main id="principal" tabindex="-1">', 1)
+            html = html.replace(f'<a href="{html_key}">', f'<a href="{html_key}" aria-current="page">', 1)
         # Escape description
         desc_escaped = escape(seo[pid]['description'])
         # Build meta tags: description + robots noindex,nofollow for unapproved local output
