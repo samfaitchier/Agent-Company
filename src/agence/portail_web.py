@@ -41,7 +41,8 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="load-version">Version connue</label><input id="load-version" inputmode="numeric" maxlength="16" required>
 <button>Charger</button></form>
 <section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
-<p id="summary"></p><button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
+<p id="summary"></p><div aria-live="polite"><p id="progression"></p><p id="etape-flux" hidden></p></div>
+<button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
@@ -81,12 +82,36 @@ JS_PORTAIL = r'''(() => {
 const $ = id => document.getElementById(id);
 const allowed = new Set(["charger","valider_faits","soumettre_contenus","valider_contenus",
   "produire_site","autoriser_livraison_locale","modifier_brief","livrer_local","signaler_incident","resoudre_incident"]);
+const etapesDossier = new Map([
+  ["faits_a_valider", "Les faits de la commande sont à valider."],
+  ["faits_valides", "Les faits sont validés. Les contenus restent à soumettre."],
+  ["faits_refuses", "Les faits ont été refusés."],
+  ["contenus_a_valider", "Les contenus de la vitrine sont à valider."],
+  ["contenus_valides", "Les contenus sont validés."],
+  ["contenus_refuses", "Les contenus ont été refusés."],
+  ["site_controle", "Le site a passé le contrôle de conformité."],
+  ["site_refuse", "Le site n’a pas passé le contrôle de conformité."],
+  ["livrable_local", "La livraison locale du site est autorisée."],
+  ["livre_local", "Le dossier enregistre une livraison locale."]
+]);
+const etapesFlux = new Map([
+  ["a_controler", "La vitrine est prête pour le contrôle final."],
+  ["pret_a_livrer", "Le contrôle final est validé. Le site est prêt à être livré."],
+  ["refuse", "La vitrine a été refusée au contrôle final."],
+  ["livre_local", "Le site a été livré localement."]
+]);
 let session = null, csrf = null, current = null, generation = 0, busy = false;
 const status = message => { $("status").textContent = message; };
+function afficherEtapeFlux(message = "") {
+  const etape = $("etape-flux");
+  etape.textContent = message;
+  etape.hidden = !message;
+}
 function clear() {
   generation += 1; session = null; csrf = null; current = null; busy = false;
   document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
-  $("summary").textContent = ""; $("dossier").textContent = "";
+  $("summary").textContent = ""; $("progression").textContent = ""; $("dossier").textContent = "";
+  afficherEtapeFlux();
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   $("review").hidden = true; $("review-content").replaceChildren();
@@ -191,7 +216,9 @@ async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
-  $("summary").textContent = "Commande " + current.id + " — version " + current.version + " — " + value.etat;
+  $("summary").textContent = "Commande " + current.id + " — version " + current.version;
+  $("progression").textContent = etapesDossier.get(value.etat) ?? "L’étape du dossier est indisponible.";
+  afficherEtapeFlux();
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
   $("download").hidden = true;
@@ -202,18 +229,22 @@ async function show(value, epoch) {
     const flux = await post("/api/flux", {action: "charger", commande_id: current.id,
       version_dossier: current.version, version_flux: null, donnees: {inclure_preparation:true}}, epoch);
     if (epoch !== generation) return;
+    let etape = etapesFlux.get(flux.etat) ?? "";
     if (["specifique", "standard"].includes(flux.mode_preparation)) {
       current.modePreparation = flux.mode_preparation;
       $("prepare-site").textContent = flux.mode_preparation === "standard"
         ? "Préparer une vitrine standard" : "Préparer avec la configuration du dossier";
       $("prepare-site").hidden = false;
+      etape = "La vitrine est à préparer pour le parcours de livraison actuel.";
     }
     if (epoch === generation && flux.archive_disponible === true && Number.isSafeInteger(flux.version_flux)) {
       current.versionFlux = flux.version_flux;
       $("download").hidden = false;
+      etape = "Le site est livré. Le ZIP est disponible.";
     }
+    afficherEtapeFlux(etape);
   } catch {
-    // Loading an existing dossier also works before its final flux has been created.
+    if (epoch === generation) afficherEtapeFlux("L’état du parcours de livraison final est indisponible.");
   }
 }
 async function run(task, success = "Opération locale réussie.",
@@ -305,11 +336,12 @@ $("download").addEventListener("click", () => run(async epoch => {
 $("prepare-site").addEventListener("click", () => run(async epoch => {
   if (!current?.modePreparation) throw Error();
   const donnees = current.modePreparation === "standard" ? {configuration_par_defaut:true} : {};
-  await post("/api/flux", {action:"preparer", commande_id:current.id, version_dossier:current.version,
+  const flux = await post("/api/flux", {action:"preparer", commande_id:current.id, version_dossier:current.version,
     version_flux:0, donnees}, epoch);
   if (epoch !== generation) return;
   delete current.modePreparation;
   $("prepare-site").hidden = true;
+  afficherEtapeFlux(etapesFlux.get(flux.etat));
   $("status").focus();
 }, "Vitrine préparée. Le contrôle final reste à faire.", "La préparation a été refusée. Rechargez le dossier."));
 window.addEventListener("pagehide", clear);
