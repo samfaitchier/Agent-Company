@@ -52,9 +52,10 @@ def _ouvrir(dossier):
     if stage in {'site_controle', 'site_refuse', 'livrable_local', 'livre_local'}:
         if not {'site', 'controle', 'theme'} <= set(pieces) or type(pieces['controle']) is not dict:
             raise ContratInvalide('pieces_incompletes')
-        if pieces['controle'] != controler_site(pieces['site']): raise ContratInvalide('controle_altere')
-        if pieces['site'] != generer_site(dossier['brief'], pieces['pages'], pieces['theme']):
+        site_attendu = generer_site(dossier['brief'], pieces['pages'], pieces['theme'])
+        if pieces['site'] != site_attendu:
             raise ContratInvalide('rendu_altere')
+        if pieces['controle'] != controler_site(site_attendu): raise ContratInvalide('controle_altere')
     if stage in {'livrable_local', 'livre_local'}:
         approval = accords.get('livraison')
         if (type(approval) is not dict or approval.get('empreinte') != empreinte(pieces['site'])

@@ -17,7 +17,9 @@ from src.agence.contrats import empreinte
 from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
 from src.agence.design import THEME_PAR_DEFAUT
 from src.agence.livraison_binaire import verifier_livraison_web
-from src.agence.orchestration import ouvrir_commande, soumettre_contenus, valider_contenus, valider_faits
+from src.agence.maintenance import resoudre_incident, signaler_incident
+from src.agence.orchestration import (autoriser_livraison_locale, livrer_local, ouvrir_commande,
+                                      produire_site, soumettre_contenus, valider_contenus, valider_faits)
 from src.agence.portail_flux import ApplicationFluxWeb, ServiceFluxPortail, router_flux
 from src.agence.portail_http import ApplicationPortail, PortailPersistant
 from src.agence.portail_web import ApplicationPortailWeb
@@ -282,6 +284,8 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("livrer", 2, {"livraison_id": "final", "archive": True})[0] == 409
         assert {entry.name for entry in deliveries.iterdir()} == {"final"}
         assert delivered["archive_disponible"] is True
+        assert dossier("signaler_incident", 4, {"incident_id": "suivi", "categorie": "affichage",
+                                               "resume": "Incident fictif"})[0] == 400
         assert flux("charger", actor="client-a", version=4) == (200, delivered)
         assert delivered["publication_effectuee"] is False
         assert not {"livraison", "repertoire", "contenu_b64"} & delivered.keys()
@@ -432,3 +436,17 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         with ZipFile(BytesIO(raw)) as archive:
             assert {name: archive.read(name) for name in archive.namelist()} == attendu["fichiers"]
             assert b"<form" not in archive.read("accueil.html")
+        site = produire_site(valide, THEME_PAR_DEFAUT)
+        sources.enregistrer(site, 4)
+        site_relu = sources.charger(ordre)
+        bon = autoriser_livraison_locale(site_relu, 'operateur', empreinte(site['pieces']['site']), True)
+        sources.enregistrer(bon, 5)
+        historique = livrer_local(sources.charger(ordre), tmp_path / 'livraisons', 'historique')
+        sources.enregistrer(historique, 6)
+        incident = signaler_incident(sources.charger(ordre), 'mobile', 'affichage', 'Affichage à vérifier.', 'operateur')
+        sources.enregistrer(incident, 7)
+        resolu = resoudre_incident(sources.charger(ordre), 'mobile', 'b' * 64, 'operateur')
+        sources.enregistrer(resolu, 8)
+        assert sources.charger(ordre)['pieces']['incidents'][0]['statut'] == 'resolution_declaree'
+        assert flux('telecharger', 4, {}, actor='client-a', version_flux=3)[0] == 409
+        assert (tmp_path / 'livraisons' / 'final' / 'site.zip').read_bytes() == raw

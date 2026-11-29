@@ -66,6 +66,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button type="button" id="accepter-vitrine" disabled>Accepter la vitrine</button>
 <button type="button" id="refuser-vitrine">Refuser la vitrine</button></div>
 <button id="livrer-zip" type="button" hidden>Livrer le site (ZIP)</button></section>
+<section id="suivi-incidents" aria-labelledby="suivi-incidents-titre" hidden>
+<h3 id="suivi-incidents-titre">Suivi des incidents</h3><p>Livraison historique du dossier.</p>
+<div id="incidents-detail"></div></section>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
@@ -105,6 +108,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
 #commandes-liste button{overflow-wrap:anywhere}#commandes-liste li+li{margin-top:.5rem}
 #controle-final-detail{overflow-wrap:anywhere}
+#incidents-detail{overflow-wrap:anywhere}#incidents-detail p{white-space:pre-wrap}
 #champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
 #champs-pages label{display:grid;gap:.25rem;min-width:0}
 #champs-pages legend{overflow-wrap:anywhere}
@@ -154,6 +158,7 @@ function clear() {
   afficherSaisiePages();
   afficherImportPlans();
   afficherControleFinal();
+  afficherIncidents();
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
   $("revision-objectif").setCustomValidity("");
@@ -265,6 +270,28 @@ function afficherControleFinal(flux) {
     $("livrer-zip").hidden = false;
   }
   panneau.hidden = false;
+}
+function afficherIncidents(dossier) {
+  const zone = $("suivi-incidents"), detail = $("incidents-detail");
+  zone.hidden = true;
+  detail.replaceChildren();
+  if (dossier?.etat !== "livre_local") return;
+  const incidents = dossier.pieces.incidents ?? [];
+  if (!incidents.length) ajouterTexte(detail, "p", "Aucun incident signalé dans ce dossier.");
+  else {
+    const categories = {contenu:"Contenu", affichage:"Affichage", accessibilite:"Accessibilité",
+                        securite:"Sécurité", disponibilite:"Disponibilité"};
+    const liste = ajouterTexte(detail, "ul", "");
+    for (const incident of incidents) {
+      const item = ajouterTexte(liste, "li", "");
+      const resolu = incident.statut === "resolution_declaree";
+      ajouterTexte(item, "h4", `${categories[incident.categorie]} · ${incident.id}`);
+      ajouterTexte(item, "p", incident.resume);
+      ajouterTexte(item, "p", resolu ? "Résolution déclarée." : "Incident ouvert.");
+      if (resolu) ajouterTexte(item, "p", `Empreinte de la preuve : ${incident.preuve_resolution}`);
+    }
+  }
+  zone.hidden = false;
 }
 async function afficherCommandes(epoch) {
   const zone = $("mes-commandes"), liste = $("commandes-liste"), etat = $("commandes-etat");
@@ -387,6 +414,7 @@ async function show(value, epoch) {
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
   afficherSaisiePages(value.etat === "faits_valides" ? current.brief : null);
+  afficherIncidents(value.dossier);
   afficherImportPlans(value.etat === "faits_valides" ? current.brief : null);
   $("download").hidden = true;
   $("prepare-site").hidden = true;
