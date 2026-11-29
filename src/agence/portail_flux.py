@@ -178,7 +178,8 @@ class ServiceFluxPortail:
             return self._client.telecharger(commande_id, version_dossier, version_flux)
 
         if action == 'charger':
-            if donnees != {}:
+            inclure_preparation = set(donnees) == {'inclure_preparation'} and donnees['inclure_preparation'] is True
+            if donnees and not inclure_preparation:
                 raise ContratInvalide('donnees_invalides')
             if version_dossier is not None and not _strict_positive_int(version_dossier):
                 raise ContratInvalide('version_dossier_invalide')
@@ -189,7 +190,13 @@ class ServiceFluxPortail:
             self._client._fresh(commande_id, dossier['version'])
             if version_dossier is not None and dossier['version'] != version_dossier:
                 raise ContratInvalide('version_obsolete')
-            flux = self._client._flux.charger(dossier)
+            try:
+                flux = self._client._flux.charger(dossier)
+            except ContratInvalide as exc:
+                if (exc.args != ('flux_absent',) or not inclure_preparation
+                        or role == 'client' or version_flux is not None):
+                    raise
+                return {'mode_preparation': 'specifique' if commande_id in self._configs else 'standard'}
             if version_flux is not None and flux['version'] != version_flux:
                 raise ContratInvalide('version_obsolete')
             return self._metadata(commande_id, dossier['version'], flux['version'], flux['etat'],

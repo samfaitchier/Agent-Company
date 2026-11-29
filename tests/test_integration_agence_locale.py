@@ -216,9 +216,15 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, {"configuration_par_defaut": True}) == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})
+        option = {"inclure_preparation": True}
+        assert flux("charger", data=option) == (200, {"mode_preparation": "specifique"})
+        assert flux("charger", data=option, actor="client-a")[0] == 400
+        assert flux("charger", data=option, version=3)[0] == 409
+        assert flux("charger", data={"inclure_preparation": 1})[0] == 400
         assert not list((tmp_path / "flux").iterdir())
         status, pending = flux("preparer", 0)
         assert status == 200 and pending["paquet_sha256"] == empreinte(package["manifeste"])
+        assert flux("charger", data=option) == (200, pending)
         assert "archive_disponible" not in pending
         assert telecharger(vf=1)[0] == 400
         assert flux("charger", actor="client-a", version=None) == (200, pending)
@@ -362,7 +368,9 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
                 HTTP_X_CSRF_TOKEN=auth[actor]["csrf"])
 
         choix = {"configuration_par_defaut": True}
+        option = {"inclure_preparation": True}
         assert flux("preparer", 1, choix)[0] == 400
+        assert flux("charger", 1, option, version_flux=None)[0] == 400
         assert not list((tmp_path / "flux").iterdir())
         faits = valider_faits(initial, "operateur", initial["registre"]["registre_sha256"], True)
         contenus = soumettre_contenus(faits, pages)
@@ -372,6 +380,9 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         assert flux("preparer", 4, choix, actor="client-a")[0] == 400
         assert flux("preparer", 4, {})[0] == 400
         assert flux("preparer", 4, {"configuration_par_defaut": 1})[0] == 400
+        status, _, body = flux("charger", 4, option, version_flux=None)
+        assert status == 200 and json.loads(body) == {"mode_preparation": "standard"}
+        assert flux("charger", 4, option, actor="client-a", version_flux=None)[0] == 400
         assert not list((tmp_path / "flux").iterdir())
         status, _, body = flux("preparer", 4, choix)
         assert status == 200

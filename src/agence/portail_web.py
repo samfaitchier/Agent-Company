@@ -42,6 +42,7 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button>Charger</button></form>
 <section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
 <p id="summary"></p><button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
+<button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
@@ -87,6 +88,7 @@ function clear() {
   document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
   $("summary").textContent = ""; $("dossier").textContent = "";
   $("download").hidden = true;
+  $("prepare-site").hidden = true;
   $("review").hidden = true; $("review-content").replaceChildren();
   $("workspace").hidden = true; $("login").hidden = false;
   $("brief-mode").value = "simple"; modeBrief();
@@ -193,11 +195,19 @@ async function show(value, epoch) {
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
   $("download").hidden = true;
+  $("prepare-site").hidden = true;
   $("load-id").value = current.id; $("load-version").value = String(current.version);
   if (!["contenus_valides", "site_controle", "livrable_local", "livre_local"].includes(value.etat)) return;
   try {
     const flux = await post("/api/flux", {action: "charger", commande_id: current.id,
-      version_dossier: current.version, version_flux: null, donnees: {}}, epoch);
+      version_dossier: current.version, version_flux: null, donnees: {inclure_preparation:true}}, epoch);
+    if (epoch !== generation) return;
+    if (["specifique", "standard"].includes(flux.mode_preparation)) {
+      current.modePreparation = flux.mode_preparation;
+      $("prepare-site").textContent = flux.mode_preparation === "standard"
+        ? "Préparer une vitrine standard" : "Préparer avec la configuration du dossier";
+      $("prepare-site").hidden = false;
+    }
     if (epoch === generation && flux.archive_disponible === true && Number.isSafeInteger(flux.version_flux)) {
       current.versionFlux = flux.version_flux;
       $("download").hidden = false;
@@ -292,6 +302,16 @@ $("download").addEventListener("click", () => run(async epoch => {
   link.click(); link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }, "Téléchargement du ZIP lancé.", "Le ZIP est indisponible. Rechargez le dossier ou contactez l’agence."));
+$("prepare-site").addEventListener("click", () => run(async epoch => {
+  if (!current?.modePreparation) throw Error();
+  const donnees = current.modePreparation === "standard" ? {configuration_par_defaut:true} : {};
+  await post("/api/flux", {action:"preparer", commande_id:current.id, version_dossier:current.version,
+    version_flux:0, donnees}, epoch);
+  if (epoch !== generation) return;
+  delete current.modePreparation;
+  $("prepare-site").hidden = true;
+  $("status").focus();
+}, "Vitrine préparée. Le contrôle final reste à faire.", "La préparation a été refusée. Rechargez le dossier."));
 window.addEventListener("pagehide", clear);
 })();'''
 
