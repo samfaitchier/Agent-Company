@@ -17,6 +17,7 @@ from src.agence.contrats import empreinte
 from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
 from src.agence.design import THEME_PAR_DEFAUT
 from src.agence.livraison_binaire import verifier_livraison_web
+from src.agence.orchestration import ouvrir_commande, soumettre_contenus, valider_contenus, valider_faits
 from src.agence.portail_flux import ApplicationFluxWeb, ServiceFluxPortail, router_flux
 from src.agence.portail_http import ApplicationPortail, PortailPersistant
 from src.agence.portail_web import ApplicationPortailWeb
@@ -213,6 +214,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert preuve_actuelle["paquet_sha256"] != preuve_historique["paquet_sha256"]
 
         assert flux("preparer", 0, actor="client-a") == (400, {"erreur": "operation_refusee"})
+        assert flux("preparer", 0, {"configuration_par_defaut": True}) == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})
         assert not list((tmp_path / "flux").iterdir())
         status, pending = flux("preparer", 0)
@@ -324,3 +326,66 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert archive_path.read_bytes() == archive_bytes
     finally:
         portal.fermer()
+
+
+def test_preparation_locale_explicite_sans_catalogue(tmp_path):
+    commande = {
+        "commande_id": "nouvelle-vitrine", "commerce": {"nom": "Fleuriste fictif", "secteur": "fleuriste"},
+        "objectif": "Présenter une offre locale", "pages": ["accueil", "offres"],
+        "faits": [{"id": "offre", "cle": "offre", "valeur": "Bouquets de saison", "source_id": "brief"}],
+        "sources": [{"id": "brief", "reference": "Déclaration fictive", "sha256": "a" * 64}],
+        "exigences": [],
+    }
+    pages = [{"id": page, "titre": page.capitalize(), "blocs": [{"titre": "Offre", "texte": "Bouquets de saison"}]}
+             for page in commande["pages"]]
+    pages[0]["titre"] = " " * 120 + "Accueil"
+    for name in ("sources", "flux", "livraisons", "comptes"):
+        (tmp_path / name).mkdir()
+    sources = DepotDossiers(tmp_path / "sources")
+    depot = DepotFluxWeb(tmp_path / "flux")
+    sdk = ClientFluxWebLocal(sources, depot, tmp_path / "livraisons")
+    initial = ouvrir_commande(commande)
+    sources.enregistrer(initial, 0)
+    with PortailPersistant(ClientAgenceLocal(sources), str(tmp_path / "comptes")) as portal:
+        secret = "Phrase fictive pour le test local"
+        ordre = commande["commande_id"]
+        portal.ajouter_compte("operateur", "operateur", secret, [])
+        portal.ajouter_compte("client-a", "client", secret, [ordre])
+        auth = {actor: portal.authentifier(actor, secret) for actor in ("operateur", "client-a")}
+        app = ApplicationFluxWeb(ServiceFluxPortail(portal, sdk, {}), HOST)
+
+        def flux(action, version, donnees, *, actor="operateur", version_flux=0):
+            return request(app, "/api/flux", body=json.dumps({
+                "action": action, "commande_id": ordre, "version_dossier": version,
+                "version_flux": version_flux, "donnees": donnees,
+            }).encode(), HTTP_AUTHORIZATION=f"Bearer {auth[actor]['session']}",
+                HTTP_X_CSRF_TOKEN=auth[actor]["csrf"])
+
+        choix = {"configuration_par_defaut": True}
+        assert flux("preparer", 1, choix)[0] == 400
+        assert not list((tmp_path / "flux").iterdir())
+        faits = valider_faits(initial, "operateur", initial["registre"]["registre_sha256"], True)
+        contenus = soumettre_contenus(faits, pages)
+        valide = valider_contenus(contenus, "operateur", empreinte(pages), True)
+        for prior, dossier in enumerate((faits, contenus, valide), 1):
+            sources.enregistrer(dossier, prior)
+        assert flux("preparer", 4, choix, actor="client-a")[0] == 400
+        assert flux("preparer", 4, {})[0] == 400
+        assert flux("preparer", 4, {"configuration_par_defaut": 1})[0] == 400
+        assert not list((tmp_path / "flux").iterdir())
+        status, _, body = flux("preparer", 4, choix)
+        assert status == 200
+        seo_attendu = {"accueil": {"description": "Fleuriste fictif — Accueil"},
+                       "offres": {"description": "Fleuriste fictif — Offres"}}
+        attendu = preparer_paquet_web(construire_site_complet(commande, pages, THEME_PAR_DEFAUT, [], seo_attendu))
+        assert json.loads(body)["paquet_sha256"] == empreinte(attendu["manifeste"])
+        assert flux("livrer", 4, {"livraison_id": "premature", "archive": True}, version_flux=1)[0] == 400
+        assert not list((tmp_path / "livraisons").iterdir())
+        decision = {"paquet_sha256": empreinte(attendu["manifeste"]), "avis_visuel": True, "acceptee": True}
+        assert flux("decider", 4, decision, version_flux=1)[0] == 200
+        assert flux("livrer", 4, {"livraison_id": "final", "archive": True}, version_flux=2)[0] == 200
+        status, _, raw = flux("telecharger", 4, {}, actor="client-a", version_flux=3)
+        assert status == 200
+        with ZipFile(BytesIO(raw)) as archive:
+            assert {name: archive.read(name) for name in archive.namelist()} == attendu["fichiers"]
+            assert b"<form" not in archive.read("accueil.html")

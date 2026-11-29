@@ -16,7 +16,7 @@ import threading
 from urllib.parse import urlsplit
 
 from .contrats import ContratInvalide, identifiant, enveloppe, texte
-from .design import controler_palette
+from .design import THEME_PAR_DEFAUT, controler_palette
 from .web_complet import _valider_seo, _valider_contact
 from .portail import _jeton
 from .portail_http import _authority, _json, _pairs, _constant
@@ -201,14 +201,22 @@ class ServiceFluxPortail:
                 raise ContratInvalide('version_dossier_invalide')
             if not _exact_zero(version_flux):
                 raise ContratInvalide('version_flux_invalide')
-            if donnees != {}:
+            par_defaut = set(donnees) == {'configuration_par_defaut'} and donnees['configuration_par_defaut'] is True
+            if donnees and not par_defaut:
                 raise ContratInvalide('donnees_invalides')
-            if commande_id not in self._configs:
+            config = self._configs.get(commande_id)
+            if config is None and not par_defaut:
                 raise ContratInvalide('configuration_absente')
-            config = self._configs[commande_id]
+            if config is not None and par_defaut:
+                raise ContratInvalide('configuration_specifique_presente')
             dossier = self._client._fresh(commande_id, version_dossier)
-            if dossier['version'] != version_dossier:
-                raise ContratInvalide('version_obsolete')
+            if config is None:
+                nom = ' '.join(dossier['brief']['commerce']['nom'].split())
+                seo = {}
+                for page in dossier['pieces']['pages']:
+                    titre = ' '.join(page['titre'].split())
+                    seo[page['id']] = {'description': f'{nom} — {titre}'[:300]}
+                config = {'theme': THEME_PAR_DEFAUT, 'placements': [], 'seo': seo, 'contact': None}
             flux = self._client.preparer(commande_id, version_dossier,
                                          config['theme'], config['placements'],
                                          config['seo'], config.get('contact'))
