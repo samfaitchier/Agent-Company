@@ -48,6 +48,8 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <p id="summary"></p><div aria-live="polite"><p id="progression"></p><p id="etape-flux" hidden></p></div>
 <button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
+<section id="controle-final" aria-labelledby="controle-final-titre" hidden>
+<h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div></section>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
@@ -86,6 +88,7 @@ button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:point
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
 #commandes-liste button{overflow-wrap:anywhere}#commandes-liste li+li{margin-top:.5rem}
+#controle-final-detail{overflow-wrap:anywhere}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
 @media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
 
@@ -126,6 +129,7 @@ function clear() {
   afficherEtapeFlux();
   $("download").hidden = true;
   $("prepare-site").hidden = true;
+  afficherControleFinal();
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
   $("revision-objectif").setCustomValidity("");
@@ -196,6 +200,23 @@ function ajouterTexte(conteneur, balise, texte) {
   element.textContent = texte;
   conteneur.append(element);
   return element;
+}
+function afficherControleFinal(flux) {
+  const panneau = $("controle-final"), detail = $("controle-final-detail");
+  panneau.hidden = true;
+  detail.replaceChildren();
+  if (!flux || !Object.hasOwn(flux, "controle_final")) return;
+  const accord = flux.controle_final;
+  const decision = accord === null ? "Décision en attente."
+    : accord.acceptee ? "Vitrine acceptée pour la livraison locale." : "Vitrine refusée.";
+  ajouterTexte(detail, "p", decision);
+  if (accord !== null) {
+    ajouterTexte(detail, "p", `Décision enregistrée par ${accord.auteur}.`);
+    ajouterTexte(detail, "p", accord.avis_visuel ? "Avis visuel confirmé." : "Avis visuel non confirmé.");
+  }
+  ajouterTexte(detail, "p", `Version du dossier ${flux.version_dossier}. Fichiers du site : ${flux.nb_fichiers}.`);
+  ajouterTexte(detail, "p", `Empreinte SHA-256 du manifeste du site : ${flux.paquet_sha256}`);
+  panneau.hidden = false;
 }
 async function afficherCommandes(epoch) {
   const zone = $("mes-commandes"), liste = $("commandes-liste"), etat = $("commandes-etat");
@@ -271,12 +292,15 @@ async function show(value, epoch) {
   afficherExamen(value);
   $("download").hidden = true;
   $("prepare-site").hidden = true;
+  afficherControleFinal();
   $("load-id").value = current.id; $("load-version").value = String(current.version);
   if (!["contenus_valides", "site_controle", "livrable_local", "livre_local"].includes(value.etat)) return;
   try {
     const flux = await post("/api/flux", {action: "charger", commande_id: current.id,
-      version_dossier: current.version, version_flux: null, donnees: {inclure_preparation:true}}, epoch);
+      version_dossier: current.version, version_flux: null,
+      donnees: {inclure_preparation:true, inclure_controle:true}}, epoch);
     if (epoch !== generation) return;
+    afficherControleFinal(flux);
     let etape = etapesFlux.get(flux.etat) ?? "";
     if (["specifique", "standard"].includes(flux.mode_preparation)) {
       current.modePreparation = flux.mode_preparation;
@@ -411,6 +435,7 @@ $("prepare-site").addEventListener("click", () => run(async epoch => {
   delete current.modePreparation;
   $("prepare-site").hidden = true;
   afficherEtapeFlux(etapesFlux.get(flux.etat));
+  afficherControleFinal({...flux, controle_final:null});
   $("status").focus();
 }, "Vitrine préparée. Le contrôle final reste à faire.", "La préparation a été refusée. Rechargez le dossier."));
 window.addEventListener("pagehide", clear);

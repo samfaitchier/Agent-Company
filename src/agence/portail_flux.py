@@ -178,9 +178,10 @@ class ServiceFluxPortail:
             return self._client.telecharger(commande_id, version_dossier, version_flux)
 
         if action == 'charger':
-            inclure_preparation = set(donnees) == {'inclure_preparation'} and donnees['inclure_preparation'] is True
-            if donnees and not inclure_preparation:
+            if (not set(donnees) <= {'inclure_preparation', 'inclure_controle'}
+                    or any(option is not True for option in donnees.values())):
                 raise ContratInvalide('donnees_invalides')
+            inclure_preparation = donnees.get('inclure_preparation', False)
             if version_dossier is not None and not _strict_positive_int(version_dossier):
                 raise ContratInvalide('version_dossier_invalide')
             if version_flux is not None and not _strict_positive_int(version_flux):
@@ -199,9 +200,12 @@ class ServiceFluxPortail:
                 return {'mode_preparation': 'specifique' if commande_id in self._configs else 'standard'}
             if version_flux is not None and flux['version'] != version_flux:
                 raise ContratInvalide('version_obsolete')
-            return self._metadata(commande_id, dossier['version'], flux['version'], flux['etat'],
+            resultat = self._metadata(commande_id, dossier['version'], flux['version'], flux['etat'],
                                   flux['flux_sha256'], flux['paquet_sha256'], len(flux['paquet_manifeste']),
                                   archive=flux['etat'] == 'livre_local' and flux['livraison']['archive'] is not None)
+            if donnees.get('inclure_controle') and role != 'client':
+                resultat['controle_final'] = flux['accord']
+            return resultat
 
         elif action == 'preparer':
             if not _strict_positive_int(version_dossier):

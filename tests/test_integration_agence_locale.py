@@ -241,6 +241,10 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         status, pending = flux("preparer", 0)
         assert status == 200 and pending["paquet_sha256"] == empreinte(package["manifeste"])
         assert flux("charger", data=option) == (200, pending)
+        controle = {"inclure_preparation": True, "inclure_controle": True}
+        assert flux("charger", data=controle) == (200, {**pending, "controle_final": None})
+        assert flux("charger", actor="client-a", data=controle) == (200, pending)
+        assert flux("charger", data={"inclure_controle": 1})[0] == 400
         assert "archive_disponible" not in pending
         assert telecharger(vf=1)[0] == 400
         assert flux("charger", actor="client-a", version=None) == (200, pending)
@@ -252,6 +256,10 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("charger", version=None) == (200, pending)
         status, decided = flux("decider", 1, decision)
         assert status == 200
+        assert flux("charger", data=controle) == (200, {**decided, "controle_final": {
+            **decision, "auteur": "operateur", "publication_autorisee": False,
+        }})
+        assert flux("charger", actor="client-a", data=controle) == (200, decided)
         if not acceptee:
             assert decided["etat"] == "refuse"
             assert telecharger(vf=2)[0] == 400
