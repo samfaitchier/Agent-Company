@@ -51,6 +51,11 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <form id="saisie-pages" aria-labelledby="saisie-pages-titre" hidden>
 <h3 id="saisie-pages-titre">Saisir les contenus des pages</h3><div id="champs-pages"></div>
 <button>Soumettre les pages pour validation</button></form>
+<section id="import-plans" aria-labelledby="import-plans-titre" hidden>
+<h3 id="import-plans-titre">Soumettre des plans factuels</h3>
+<p id="import-plans-aide"></p>
+<form id="plans-form" aria-labelledby="import-plans-titre" hidden>
+<div id="champs-plans"></div><button>Soumettre les plans pour validation</button></form></section>
 <section id="controle-final" aria-labelledby="controle-final-titre" hidden>
 <h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
 <div id="decision-finale" hidden>
@@ -100,6 +105,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
 #champs-pages label{display:grid;gap:.25rem;min-width:0}
 #champs-pages legend{overflow-wrap:anywhere}
+#champs-plans label{display:grid;gap:.25rem;overflow-wrap:anywhere}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
 @media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
 
@@ -127,6 +133,7 @@ const etapesFlux = new Map([
   ["livre_local", "Le site a été livré localement."]
 ]);
 let session = null, csrf = null, current = null, generation = 0, busy = false;
+let compteEquipe = false;
 const status = message => { $("status").textContent = message; };
 function afficherEtapeFlux(message = "") {
   const etape = $("etape-flux");
@@ -135,12 +142,14 @@ function afficherEtapeFlux(message = "") {
 }
 function clear() {
   generation += 1; session = null; csrf = null; current = null; busy = false;
+  compteEquipe = false;
   document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
   $("summary").textContent = ""; $("progression").textContent = ""; $("dossier").textContent = "";
   afficherEtapeFlux();
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   afficherSaisiePages();
+  afficherImportPlans();
   afficherControleFinal();
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
@@ -254,7 +263,9 @@ async function afficherCommandes(epoch) {
   const zone = $("mes-commandes"), liste = $("commandes-liste"), etat = $("commandes-etat");
   try {
     const {commandes} = await post("/api/commandes", {}, epoch);
-    if (epoch !== generation || commandes === null) return;
+    if (epoch !== generation) return;
+    compteEquipe = commandes === null;
+    if (compteEquipe) return;
     if (!Array.isArray(commandes) || commandes.length > 128) throw Error();
     commandes.forEach(identifier);
     liste.replaceChildren();
@@ -330,10 +341,34 @@ function afficherSaisiePages(brief) {
   });
   form.hidden = false;
 }
+function afficherImportPlans(brief) {
+  const zone = $("import-plans"), form = $("plans-form"), champs = $("champs-plans");
+  zone.hidden = true; form.hidden = true; champs.replaceChildren();
+  $("import-plans-aide").textContent = "";
+  if (!compteEquipe || !current?.empreinte || !Array.isArray(brief?.pages) || !Array.isArray(brief?.faits)) return;
+  const offres = brief.faits.filter(fait => fait.cle === "offre");
+  const ambiances = brief.faits.filter(fait => fait.cle === "ambiance");
+  zone.hidden = false;
+  if (offres.length < 1 || offres.length > 5 || ambiances.length !== 1) {
+    $("import-plans-aide").textContent = "Le brief doit déclarer une à cinq offres et une seule ambiance.";
+    return;
+  }
+  $("import-plans-aide").textContent = "Collez un plan JSON du rédacteur pour chaque page. Le nom, le secteur, les offres distinctes et l’ambiance doivent tenir sur une ligne de 150 caractères au maximum chacun.";
+  current.plans = brief.pages.map(page_id => {
+    const label = ajouterTexte(champs, "label", `Plan de la page ${page_id}`);
+    const champ = ajouterTexte(label, "textarea", "");
+    champ.maxLength = 20000; champ.required = true;
+    return {page_id, champ};
+  });
+  form.hidden = false;
+}
 async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
+  if (typeof value.dossier_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.dossier_sha256)) {
+    current.empreinte = value.dossier_sha256;
+  }
   const brief = value.dossier.brief;
   if (object(brief) && brief.commande_id === current.id && typeof brief.objectif === "string") current.brief = brief;
   $("revision").open = false; $("revision").hidden = !current.brief;
@@ -345,6 +380,7 @@ async function show(value, epoch) {
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
   afficherSaisiePages(value.etat === "faits_valides" ? current.brief : null);
+  afficherImportPlans(value.etat === "faits_valides" ? current.brief : null);
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   afficherControleFinal();
@@ -457,6 +493,18 @@ $("saisie-pages").addEventListener("submit", event => {
     if (epoch === generation) $("status").focus();
   }, "Pages soumises. Une validation des contenus est nécessaire.",
      "Les pages n’ont pas pu être soumises. Copiez votre saisie avant de recharger le dossier.");
+});
+$("plans-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!compteEquipe || !current?.plans || busy) return;
+  return run(async epoch => {
+    const plans = current.plans.map(({page_id, champ}) => ({page_id, plan:champ.value}));
+    if (plans.some(({plan}) => !plan.trim())) throw Error();
+    await show(await post("/api/executer", {action:"soumettre_plans_factuels", commande_id:current.id,
+      version_attendue:current.version, donnees:{dossier_sha256:current.empreinte, plans}}, epoch), epoch);
+    if (epoch === generation) $("status").focus();
+  }, "Plans soumis. Une validation des contenus est nécessaire.",
+     "Les plans ont été refusés. Vérifiez le brief, les plans et la version. Copiez votre saisie avant de recharger le dossier.");
 });
 $("revision-form").addEventListener("submit", event => {
   event.preventDefault();
