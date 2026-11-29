@@ -321,8 +321,24 @@ function afficherControleFinal(flux) {
   if (flux.etat === "a_controler" && accord === null
       && Number.isSafeInteger(flux.version_flux) && flux.version_flux > 0
       && /^[a-f0-9]{64}$/.test(flux.paquet_sha256)) {
-    current.decisionFinale = flux;
-    $("decision-finale").hidden = false;
+    ajouterTexte(detail, "h4", "Droits déclarés des médias");
+    if (!Array.isArray(flux.medias_a_controler)) {
+      ajouterTexte(detail, "p", "Droits déclarés indisponibles. Rechargez le dossier.");
+    } else if (flux.medias_a_controler.length === 0) {
+      ajouterTexte(detail, "p", "Aucun média configuré dans le site.");
+    } else {
+      ajouterTexte(detail, "p", "Vérification externe des droits à effectuer séparément.");
+      const liste = document.createElement("ul");
+      for (const media of flux.medias_a_controler) {
+        const item = ajouterTexte(liste, "li", `${media.media_id} — page ${media.page_id}`);
+        ajouterTexte(item, "p", `Titulaire ${media.droits.titulaire} · Licence ${media.droits.licence} · Source ${media.droits.source}`);
+      }
+      detail.append(liste);
+    }
+    if (Array.isArray(flux.medias_a_controler)) {
+      current.decisionFinale = flux;
+      $("decision-finale").hidden = false;
+    }
   }
   if (flux.etat === "pret_a_livrer" && accord?.acceptee === true
       && Number.isSafeInteger(flux.version_flux) && flux.version_flux > 0
@@ -758,7 +774,15 @@ $("prepare-site").addEventListener("click", () => run(async epoch => {
   delete current.modePreparation;
   $("prepare-site").hidden = true;
   afficherEtapeFlux(etapesFlux.get(flux.etat));
-  afficherControleFinal({...flux, controle_final:null});
+  try {
+    const controle = await post("/api/flux", {action:"charger", commande_id:current.id,
+      version_dossier:current.version, version_flux:flux.version_flux, donnees:{inclure_controle:true}}, epoch);
+    if (epoch !== generation) return;
+    afficherControleFinal(controle);
+  } catch {
+    if (epoch !== generation) return;
+    afficherControleFinal({...flux, controle_final:null});
+  }
   $("status").focus();
 }, "Vitrine préparée. Le contrôle final reste à faire.", "La préparation a été refusée. Rechargez le dossier."));
 $("livrer-zip").addEventListener("click", () => run(async epoch => {

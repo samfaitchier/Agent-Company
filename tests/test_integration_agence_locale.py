@@ -249,7 +249,14 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert status == 200 and pending["paquet_sha256"] == empreinte(package["manifeste"])
         assert flux("charger", data=option) == (200, pending)
         controle = {"inclure_preparation": True, "inclure_controle": True}
-        assert flux("charger", data=controle) == (200, {**pending, "controle_final": None})
+        assert flux("charger", data=controle) == (200, {
+            **pending, "controle_final": None,
+            "medias_a_controler": [
+                {"page_id": media["page_id"], "media_id": media["media_id"],
+                 "droits": {cle: media["droits"][cle] for cle in ("titulaire", "licence", "source")}}
+                for media in config["placements"]
+            ],
+        })
         assert flux("charger", actor="client-a", data=controle) == (200, pending)
         assert flux("charger", data={"inclure_controle": 1})[0] == 400
         assert "archive_disponible" not in pending

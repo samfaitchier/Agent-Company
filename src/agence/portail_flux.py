@@ -222,6 +222,8 @@ class ServiceFluxPortail:
                                   archive=flux['etat'] == 'livre_local' and flux['livraison']['archive'] is not None)
             if donnees.get('inclure_controle') and role != 'client':
                 resultat['controle_final'] = flux['accord']
+                if flux['etat'] == 'a_controler':
+                    resultat['medias_a_controler'] = self._medias_a_controler(flux)
             if donnees.get('inclure_suivi') and self._client._incidents is not None and resultat.get('archive_disponible'):
                 resultat['suivi_zip_disponible'] = True
             return resultat
@@ -307,6 +309,14 @@ class ServiceFluxPortail:
     def _owner_only(self):
         if threading.get_ident() != self._owner:
             raise ContratInvalide('thread_invalide')
+
+    @staticmethod
+    def _medias_a_controler(flux):
+        return [
+            {'page_id': media['page_id'], 'media_id': media['media_id'],
+             'droits': {cle: media['droits'][cle] for cle in ('titulaire', 'licence', 'source')}}
+            for media in flux['configuration']['placements']
+        ]
 
     @staticmethod
     def _metadata(commande_id, version_dossier, version_flux, etat, flux_sha256, paquet_sha256, nb_fichiers, *, archive=False):
