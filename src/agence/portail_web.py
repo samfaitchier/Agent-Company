@@ -29,7 +29,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <option value="simple">Déclaration simple</option><option value="avance">Faits et sources en JSON</option></select>
 <div id="brief-simple" class="champs-brief"><label for="offre">Offre principale</label>
 <textarea id="offre" maxlength="2000" aria-describedby="offre-aide" required></textarea>
-<p id="offre-aide">Décrivez une offre que le commerce propose. Votre déclaration sera soumise à validation.</p></div>
+<p id="offre-aide">Décrivez une offre que le commerce propose. Votre déclaration sera soumise à validation.</p>
+<label for="ambiance">Ambiance (facultatif)</label><input id="ambiance" maxlength="150" aria-describedby="ambiance-aide">
+<p id="ambiance-aide">Décrivez l’ambiance du commerce. Cette déclaration est requise pour soumettre des plans factuels.</p></div>
 <div id="brief-avance" class="champs-brief" hidden>
 <label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required disabled></textarea>
 <label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required disabled></textarea>
@@ -179,7 +181,7 @@ function modeBrief() {
     $("brief-mode").value = "avance";
   }
   const avance = $("brief-mode").value === "avance";
-  $("brief-simple").hidden = avance; $("offre").disabled = avance;
+  $("brief-simple").hidden = avance; $("offre").disabled = avance; $("ambiance").disabled = avance;
   $("brief-avance").hidden = !avance;
   for (const id of ["faits", "sources", "exigences"]) $(id).disabled = !avance;
 }
@@ -188,12 +190,16 @@ async function declaration() {
     return {faits:editor("faits",true), sources:editor("sources",true), exigences:editor("exigences",true)};
   }
   const offre = $("offre").value.trim();
-  if (!offre || offre.length > 2000 || !globalThis.crypto?.subtle) throw Error();
-  const empreinte = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(offre));
-  const sha256 = Array.from(new Uint8Array(empreinte), octet => octet.toString(16).padStart(2, "0")).join("");
-  const source = "declaration-client";
-  return {faits:[{id:"offre-principale", cle:"offre", valeur:offre, source_id:source}],
-    sources:[{id:source, reference:"Déclaration du client dans le portail", sha256}], exigences:[]};
+  const ambiance = $("ambiance").value.trim();
+  if (!offre || offre.length > 2000 || ambiance.length > 150 || !globalThis.crypto?.subtle) throw Error();
+  const faits = [{id:"offre-principale", cle:"offre", valeur:offre, source_id:"declaration-client"}];
+  if (ambiance) faits.push({id:"ambiance", cle:"ambiance", valeur:ambiance, source_id:"declaration-ambiance"});
+  const sources = await Promise.all(faits.map(async fait => {
+    const empreinte = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fait.valeur));
+    const sha256 = Array.from(new Uint8Array(empreinte), octet => octet.toString(16).padStart(2, "0")).join("");
+    return {id:fait.source_id, reference:"Déclaration du client dans le portail", sha256};
+  }));
+  return {faits, sources, exigences:[]};
 }
 async function postResponse(path, payload, epoch, auth = true) {
   if (epoch !== generation) throw Error();
