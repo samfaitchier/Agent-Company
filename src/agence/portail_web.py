@@ -50,6 +50,13 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button id="review-yes" type="submit" value="oui">Valider</button>
 <button id="review-no" type="submit" value="non">Refuser</button>
 </form></section>
+<details id="revision" hidden><summary>Modifier l’objectif du brief</summary>
+<form id="revision-form">
+<label for="revision-objectif">Nouvel objectif</label>
+<textarea id="revision-objectif" maxlength="2000" aria-describedby="revision-aide" required></textarea>
+<p id="revision-aide">Les faits devront être validés à nouveau et le ZIP précédent sera retiré du dossier courant.</p>
+<button>Enregistrer la révision</button>
+</form></details>
 <pre id="dossier"></pre></section>
 <form id="action"><h2>Décision ou action explicite</h2>
 <p>Aucune validation humaine n'est automatique. Examinez le dossier et ses empreintes avant une décision.
@@ -115,6 +122,8 @@ function clear() {
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   $("review").hidden = true; $("review-content").replaceChildren();
+  $("revision").hidden = true; $("revision").open = false;
+  $("revision-objectif").setCustomValidity("");
   $("workspace").hidden = true; $("login").hidden = false;
   $("brief-mode").value = "simple"; modeBrief();
   status("Session locale fermée.");
@@ -216,6 +225,11 @@ async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
+  const brief = value.dossier.brief;
+  if (object(brief) && brief.commande_id === current.id && typeof brief.objectif === "string") current.brief = brief;
+  $("revision").open = false; $("revision").hidden = !current.brief;
+  $("revision-objectif").value = current.brief?.objectif ?? "";
+  $("revision-objectif").setCustomValidity("");
   $("summary").textContent = "Commande " + current.id + " — version " + current.version;
   $("progression").textContent = etapesDossier.get(value.etat) ?? "L’étape du dossier est indisponible.";
   afficherEtapeFlux();
@@ -305,6 +319,24 @@ $("action").addEventListener("submit", event => {
     await show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
       donnees:editor("action-data",false)}, epoch), epoch);
   });
+});
+$("revision-objectif").addEventListener("input", event => event.target.setCustomValidity(""));
+$("revision-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!current?.brief || busy) return;
+  const champ = $("revision-objectif");
+  const objectif = champ.value;
+  if (!objectif.trim() || objectif === current.brief.objectif) {
+    champ.setCustomValidity("Saisissez un objectif différent de celui du dossier.");
+    champ.reportValidity();
+    return;
+  }
+  return run(async epoch => {
+    const commande = {...current.brief, objectif};
+    await show(await post("/api/executer", {action:"modifier_brief", commande_id:current.id,
+      version_attendue:current.version, donnees:{commande}}, epoch), epoch);
+    if (epoch === generation) $("status").focus();
+  }, "La révision a été enregistrée.", "La révision a été refusée. Copiez votre saisie avant de recharger le dossier.");
 });
 $("review-form").addEventListener("submit", event => {
   event.preventDefault();
