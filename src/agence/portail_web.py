@@ -523,6 +523,11 @@ async function show(value, epoch) {
         ? "Préparer une vitrine standard" : "Préparer avec la configuration du dossier";
       $("prepare-site").hidden = false;
       etape = "La vitrine est à préparer pour le parcours de livraison actuel.";
+      if (flux.formulaire_contact === true) {
+        etape += " Un formulaire de contact est prévu dans le ZIP. La réception des messages dépend de la configuration du serveur.";
+      } else if (flux.formulaire_contact === false) {
+        etape += " Le ZIP ne contiendra pas de formulaire de contact.";
+      }
     }
     if (epoch === generation && flux.archive_disponible === true && Number.isSafeInteger(flux.version_flux)) {
       current.versionFlux = flux.version_flux;

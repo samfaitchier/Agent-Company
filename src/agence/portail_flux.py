@@ -210,7 +210,11 @@ class ServiceFluxPortail:
                 if (exc.args != ('flux_absent',) or not inclure_preparation
                         or role == 'client' or version_flux is not None):
                     raise
-                return {'mode_preparation': 'specifique' if commande_id in self._configs else 'standard'}
+                config = self._configs.get(commande_id)
+                return {
+                    'mode_preparation': 'specifique' if config is not None else 'standard',
+                    'formulaire_contact': config is not None and config['contact'] is not None,
+                }
             if version_flux is not None and flux['version'] != version_flux:
                 raise ContratInvalide('version_obsolete')
             resultat = self._metadata(commande_id, dossier['version'], flux['version'], flux['etat'],

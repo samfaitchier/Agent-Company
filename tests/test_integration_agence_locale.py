@@ -238,7 +238,9 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("preparer", 0, {"configuration_par_defaut": True}) == (400, {"erreur": "operation_refusee"})
         assert flux("preparer", 0, csrf=auth["client-a"]["csrf"]) == (401, {"erreur": "auth_refusee"})
         option = {"inclure_preparation": True}
-        assert flux("charger", data=option) == (200, {"mode_preparation": "specifique"})
+        assert flux("charger", data=option) == (
+            200, {"mode_preparation": "specifique", "formulaire_contact": True},
+        )
         assert flux("charger", data=option, actor="client-a")[0] == 400
         assert flux("charger", data=option, version=3)[0] == 409
         assert flux("charger", data={"inclure_preparation": 1})[0] == 400
@@ -421,7 +423,9 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         assert flux("preparer", 4, {})[0] == 400
         assert flux("preparer", 4, {"configuration_par_defaut": 1})[0] == 400
         status, _, body = flux("charger", 4, option, version_flux=None)
-        assert status == 200 and json.loads(body) == {"mode_preparation": "standard"}
+        assert status == 200 and json.loads(body) == {
+            "mode_preparation": "standard", "formulaire_contact": False,
+        }
         assert flux("charger", 4, option, actor="client-a", version_flux=None)[0] == 400
         assert not list((tmp_path / "flux").iterdir())
         status, _, body = flux("preparer", 4, choix)
