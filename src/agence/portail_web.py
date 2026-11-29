@@ -91,10 +91,13 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button id="review-yes" type="submit" value="oui">Valider</button>
 <button id="review-no" type="submit" value="non">Refuser</button>
 </form></section>
-<details id="revision" hidden><summary>Modifier l’objectif du brief</summary>
+<details id="revision" hidden><summary id="revision-titre">Modifier l’objectif du brief</summary>
 <form id="revision-form">
 <label for="revision-objectif">Nouvel objectif</label>
 <textarea id="revision-objectif" maxlength="2000" aria-describedby="revision-aide" required></textarea>
+<div id="revision-ambiance-zone" class="champs-brief" hidden>
+<label for="revision-ambiance">Ambiance</label><input id="revision-ambiance" maxlength="150" disabled>
+</div>
 <p id="revision-aide">Les faits devront être validés à nouveau et le ZIP précédent sera retiré du dossier courant.</p>
 <button>Enregistrer la révision</button>
 </form></details>
@@ -180,6 +183,7 @@ function clear() {
   $("review").hidden = true; $("review-content").replaceChildren();
   $("revision").hidden = true; $("revision").open = false;
   $("revision-objectif").setCustomValidity("");
+  afficherRevisionAmbiance();
   $("mes-commandes").hidden = true;
   $("commandes-etat").textContent = "";
   $("commandes-liste").replaceChildren();
@@ -218,12 +222,43 @@ async function declaration() {
   if (!offre || offre.length > 2000 || ambiance.length > 150 || !globalThis.crypto?.subtle) throw Error();
   const faits = [{id:"offre-principale", cle:"offre", valeur:offre, source_id:"declaration-client"}];
   if (ambiance) faits.push({id:"ambiance", cle:"ambiance", valeur:ambiance, source_id:"declaration-ambiance"});
-  const sources = await Promise.all(faits.map(async fait => {
-    const empreinte = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fait.valeur));
-    const sha256 = Array.from(new Uint8Array(empreinte), octet => octet.toString(16).padStart(2, "0")).join("");
-    return {id:fait.source_id, reference:"Déclaration du client dans le portail", sha256};
-  }));
+  const sources = await Promise.all(faits.map(fait => sourceDeclaration(fait.source_id, fait.valeur)));
   return {faits, sources, exigences:[]};
+}
+async function sourceDeclaration(id, texte) {
+  const empreinte = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texte));
+  const sha256 = Array.from(new Uint8Array(empreinte), octet => octet.toString(16).padStart(2, "0")).join("");
+  return {id, reference:"Déclaration du client dans le portail", sha256};
+}
+async function afficherRevisionAmbiance(brief, epoch) {
+  const champ = $("revision-ambiance");
+  $("revision-ambiance-zone").hidden = true;
+  $("revision-titre").textContent = "Modifier l’objectif du brief";
+  champ.disabled = true; champ.required = false; champ.value = "";
+  champ.setCustomValidity("");
+  const offre = brief?.faits?.find(fait => fait.id === "offre-principale" && fait.cle === "offre"
+    && fait.source_id === "declaration-client");
+  const ambiance = brief?.faits?.find(fait => fait.id === "ambiance" && fait.cle === "ambiance"
+    && fait.source_id === "declaration-ambiance");
+  const nombre = ambiance ? 2 : 1;
+  if (!globalThis.crypto?.subtle || !offre || brief.faits.length !== nombre
+      || brief.sources.length !== nombre || brief.exigences.length) return;
+  if (ambiance && (ambiance.valeur.length > 150 || /[\r\n]/.test(ambiance.valeur))) return;
+  try {
+    for (const fait of brief.faits) {
+      if (fait.valeur.trim() !== fait.valeur) return;
+      const source = brief.sources.find(element => element.id === fait.source_id);
+      const attendue = await sourceDeclaration(fait.source_id, fait.valeur);
+      if (!source || source.reference !== attendue.reference || source.sha256 !== attendue.sha256) return;
+    }
+  } catch { return; }
+  if (epoch !== generation) return;
+  $("revision-ambiance-zone").hidden = false;
+  $("revision-titre").textContent = "Modifier le brief";
+  champ.disabled = false;
+  champ.required = Boolean(ambiance);
+  champ.value = ambiance?.valeur ?? "";
+  current.ambiance = champ.value;
 }
 async function postResponse(path, payload, epoch, auth = true) {
   if (epoch !== generation) throw Error();
@@ -452,6 +487,8 @@ async function show(value, epoch) {
   $("revision").open = false; $("revision").hidden = !current.brief;
   $("revision-objectif").value = current.brief?.objectif ?? "";
   $("revision-objectif").setCustomValidity("");
+  await afficherRevisionAmbiance(current.brief, epoch);
+  if (epoch !== generation) return;
   $("summary").textContent = "Commande " + current.id + " — version " + current.version;
   $("progression").textContent = etapesDossier.get(value.etat) ?? "L’étape du dossier est indisponible.";
   afficherEtapeFlux();
@@ -554,6 +591,10 @@ $("action").addEventListener("submit", event => {
   });
 });
 $("revision-objectif").addEventListener("input", event => event.target.setCustomValidity(""));
+$("revision-ambiance").addEventListener("input", event => {
+  event.target.setCustomValidity("");
+  $("revision-objectif").setCustomValidity("");
+});
 $("saisie-pages").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.pages || busy) return;
@@ -599,13 +640,27 @@ $("revision-form").addEventListener("submit", event => {
   if (!current?.brief || busy) return;
   const champ = $("revision-objectif");
   const objectif = champ.value;
-  if (!objectif.trim() || objectif === current.brief.objectif) {
-    champ.setCustomValidity("Saisissez un objectif différent de celui du dossier.");
+  const champAmbiance = $("revision-ambiance");
+  const ambiance = champAmbiance.value.trim();
+  const ambianceModifiee = !champAmbiance.disabled && ambiance !== current.ambiance;
+  if (!objectif.trim() || (objectif === current.brief.objectif && !ambianceModifiee)) {
+    champ.setCustomValidity("Modifiez au moins un champ du brief.");
     champ.reportValidity();
+    return;
+  }
+  if (ambianceModifiee && (!ambiance || ambiance.length > 150)) {
+    champAmbiance.setCustomValidity("Renseignez une ambiance de 150 caractères au maximum.");
+    champAmbiance.reportValidity();
     return;
   }
   return run(async epoch => {
     const commande = {...current.brief, objectif};
+    if (ambianceModifiee) {
+      const fait = {id:"ambiance", cle:"ambiance", valeur:ambiance, source_id:"declaration-ambiance"};
+      const source = await sourceDeclaration(fait.source_id, ambiance);
+      commande.faits = [...commande.faits.filter(element => element.id !== fait.id), fait];
+      commande.sources = [...commande.sources.filter(element => element.id !== source.id), source];
+    }
     await show(await post("/api/executer", {action:"modifier_brief", commande_id:current.id,
       version_attendue:current.version, donnees:{commande}}, epoch), epoch);
     if (epoch === generation) $("status").focus();
