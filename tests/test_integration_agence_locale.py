@@ -271,8 +271,11 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
             assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
             return
         assert decided["etat"] == "pret_a_livrer"
+        assert flux("livrer", 2, {"livraison_id": "final", "archive": True}, actor="client-a")[0] == 400
         status, delivered = flux("livrer", 2, {"livraison_id": "final", "archive": True})
         assert status == 200 and delivered["etat"] == "livre_local"
+        assert flux("livrer", 2, {"livraison_id": "final", "archive": True})[0] == 409
+        assert {entry.name for entry in deliveries.iterdir()} == {"final"}
         assert delivered["archive_disponible"] is True
         assert flux("charger", actor="client-a", version=4) == (200, delivered)
         assert delivered["publication_effectuee"] is False

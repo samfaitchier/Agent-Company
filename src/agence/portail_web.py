@@ -49,7 +49,8 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
 <section id="controle-final" aria-labelledby="controle-final-titre" hidden>
-<h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div></section>
+<h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
+<button id="livrer-zip" type="button" hidden>Livrer le site (ZIP)</button></section>
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
@@ -204,6 +205,8 @@ function ajouterTexte(conteneur, balise, texte) {
 function afficherControleFinal(flux) {
   const panneau = $("controle-final"), detail = $("controle-final-detail");
   panneau.hidden = true;
+  $("livrer-zip").hidden = true;
+  if (current) delete current.livraison;
   detail.replaceChildren();
   if (!flux || !Object.hasOwn(flux, "controle_final")) return;
   const accord = flux.controle_final;
@@ -216,6 +219,12 @@ function afficherControleFinal(flux) {
   }
   ajouterTexte(detail, "p", `Version du dossier ${flux.version_dossier}. Fichiers du site : ${flux.nb_fichiers}.`);
   ajouterTexte(detail, "p", `Empreinte SHA-256 du manifeste du site : ${flux.paquet_sha256}`);
+  if (flux.etat === "pret_a_livrer" && accord?.acceptee === true
+      && Number.isSafeInteger(flux.version_flux) && flux.version_flux > 0
+      && /^[a-f0-9]{64}$/.test(flux.flux_sha256)) {
+    current.livraison = flux;
+    $("livrer-zip").hidden = false;
+  }
   panneau.hidden = false;
 }
 async function afficherCommandes(epoch) {
@@ -438,6 +447,24 @@ $("prepare-site").addEventListener("click", () => run(async epoch => {
   afficherControleFinal({...flux, controle_final:null});
   $("status").focus();
 }, "Vitrine préparée. Le contrôle final reste à faire.", "La préparation a été refusée. Rechargez le dossier."));
+$("livrer-zip").addEventListener("click", () => run(async epoch => {
+  const approbation = current?.livraison;
+  if (!approbation) throw Error();
+  delete current.livraison;
+  $("livrer-zip").hidden = true;
+  $("status").focus();
+  const livraison_id = `livraison-${approbation.flux_sha256.slice(0,38)}`;
+  const flux = await post("/api/flux", {action:"livrer", commande_id:current.id,
+    version_dossier:current.version, version_flux:approbation.version_flux,
+    donnees:{livraison_id, archive:true}}, epoch);
+  if (epoch !== generation) return;
+  if (flux.etat !== "livre_local" || flux.archive_disponible !== true || !Number.isSafeInteger(flux.version_flux)) throw Error();
+  afficherControleFinal({...flux, controle_final:approbation.controle_final});
+  afficherEtapeFlux("Le site est livré. Le ZIP est disponible.");
+  current.versionFlux = flux.version_flux;
+  $("download").hidden = false;
+}, "Livraison locale enregistrée. Le ZIP est disponible.",
+   "La livraison a échoué ou reste à confirmer. Rechargez le dossier."));
 window.addEventListener("pagehide", clear);
 })();'''
 
