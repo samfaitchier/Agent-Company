@@ -64,7 +64,8 @@ class ClientAgenceLocal:
             raise ContratInvalide('action_inconnue')
         commande_id = identifiant(requete['commande_id'])
         version = requete['version_attendue']
-        if (type(version) is not int or version < 0
+        lecture_courante = action == 'charger' and version is None
+        if not lecture_courante and (type(version) is not int or version < 0
                 or (action == 'ouvrir' and version != 0)
                 or (action != 'ouvrir' and version == 0)):
             raise ContratInvalide('version_invalide')
@@ -76,7 +77,7 @@ class ClientAgenceLocal:
         else:
             enveloppe(donnees, _SCHEMAS[action])
             dossier = self._depot.charger(commande_id)
-            if dossier['version'] != version:
+            if not lecture_courante and dossier['version'] != version:
                 raise ContratInvalide('version_obsolete')
             if action == 'charger':
                 return self._resultat(dossier)

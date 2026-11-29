@@ -193,6 +193,12 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         valide = validation["dossier"]
         assert DepotDossiers(source_root).charger(order) == valide
         source_files = {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()}
+        assert dossier("charger", None, {}, "client-a") == (200, validation)
+        assert dossier("charger", None, {}, "client-b")[0] == 401
+        assert dossier("charger", 1, {}, "client-a")[0] == 400
+        assert dossier("charger", False, {}, "client-a")[0] == 400
+        assert dossier("modifier_brief", None, {"commande": commande}, "client-a")[0] == 400
+        assert {p: p.read_bytes() for p in source_root.rglob("*") if p.is_file()} == source_files
 
         package = preparer_paquet_web(construire_site_complet(valide["brief"], pages, **config))
         quality = controler_paquet_final(package, config["contact"])
