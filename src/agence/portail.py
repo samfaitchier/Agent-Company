@@ -21,7 +21,7 @@ from .contrats import ContratInvalide, enveloppe, identifiant
 
 
 _ACTIONS = frozenset({'ouvrir', 'charger', 'valider_faits', 'soumettre_contenus',
-    'soumettre_plans_factuels',
+    'soumettre_plans_factuels', 'exporter_contexte_redaction',
     'valider_contenus', 'produire_site', 'autoriser_livraison_locale',
     'modifier_brief', 'livrer_local', 'signaler_incident', 'resoudre_incident'})
 _CLIENT = frozenset({'ouvrir', 'charger', 'valider_faits', 'soumettre_contenus',

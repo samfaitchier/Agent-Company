@@ -8,10 +8,7 @@ from src.registre_faits import RegistreFaits
 from .contrats import ContratInvalide, enveloppe, identifiant
 
 
-def assembler_plans_factuels(brief, plans):
-    if not isinstance(plans, list) or len(plans) != len(brief['pages']):
-        raise ContratInvalide('plans_factuels_incomplets')
-
+def registre_redaction(brief):
     offres = [fait for fait in brief['faits'] if fait['cle'] == 'offre']
     ambiances = [fait for fait in brief['faits'] if fait['cle'] == 'ambiance']
     if not 1 <= len(offres) <= 5 or len(ambiances) != 1:
@@ -21,7 +18,13 @@ def assembler_plans_factuels(brief, plans):
                                      tuple(fait['valeur'] for fait in offres), ambiances[0]['valeur'])
     except ValueError as exc:
         raise ContratInvalide('faits_redaction_invalides') from exc
-    registre = RegistreFaits.depuis_brief(brief_redaction)
+    return RegistreFaits.depuis_brief(brief_redaction)
+
+
+def assembler_plans_factuels(brief, plans):
+    if not isinstance(plans, list) or len(plans) != len(brief['pages']):
+        raise ContratInvalide('plans_factuels_incomplets')
+    registre = registre_redaction(brief)
 
     pages, preuves = {}, {}
     for entree in plans:

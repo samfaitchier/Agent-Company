@@ -20,6 +20,7 @@ _SCHEMAS = {
     'valider_faits': {'auteur', 'registre_sha256', 'acceptee'},
     'soumettre_contenus': {'pages'},
     'soumettre_plans_factuels': {'dossier_sha256', 'plans'},
+    'exporter_contexte_redaction': {'dossier_sha256'},
     'valider_contenus': {'auteur', 'pages_sha256', 'acceptee'},
     'produire_site': {'theme'},
     'autoriser_livraison_locale': {'auteur', 'site_sha256', 'avis_visuel'},
@@ -82,6 +83,8 @@ class ClientAgenceLocal:
                 raise ContratInvalide('version_obsolete')
             if action == 'charger':
                 return self._resultat(dossier)
+            if action == 'exporter_contexte_redaction':
+                return metier.exporter_contexte_redaction(dossier, donnees['dossier_sha256'])
             if action == 'valider_faits':
                 dossier = metier.valider_faits(dossier, donnees['auteur'],
                     donnees['registre_sha256'], donnees['acceptee'])

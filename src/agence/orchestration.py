@@ -14,7 +14,7 @@ from .design import THEME_PAR_DEFAUT, controler_palette
 from .sites import generer_site
 from .qualite import controler_site
 from .livraison import preparer_livraison
-from .plans_factuels import assembler_plans_factuels
+from .plans_factuels import assembler_plans_factuels, registre_redaction
 
 
 def _ouvrir(dossier):
@@ -133,6 +133,18 @@ def soumettre_plans_factuels(dossier, dossier_sha256, plans):
     pages, preuves = assembler_plans_factuels(d['brief'], plans)
     d['pieces']['provenance_redaction'] = {**preuves, 'dossier_source_sha256': dossier_sha256}
     return _soumettre_pages(d, pages)
+
+
+def exporter_contexte_redaction(dossier, dossier_sha256):
+    d = _ouvrir(dossier); _etat(d, 'faits_valides')
+    if d['dossier_sha256'] != dossier_sha256:
+        raise ContratInvalide('dossier_obsolete')
+    registre = registre_redaction(d['brief'])
+    return {'commande_id': d['commande_id'], 'version_dossier': d['version'],
+            'dossier_sha256': dossier_sha256, 'brief_sha256': registre.brief.empreinte(),
+            'registre_sha256': registre.sha256(), 'pages': d['brief']['pages'],
+            'registre': registre.donnees(),
+            'references': {fait.id: registre.reference(fait.id) for fait in registre.faits}}
 
 
 def _soumettre_pages(d, pages):

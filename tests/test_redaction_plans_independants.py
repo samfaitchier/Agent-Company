@@ -122,28 +122,46 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
         auth = {role: portail.authentifier(role, secret) for role in ('operateur', 'client-a')}
         app = ApplicationPortail(portail, HOST)
 
-        def soumettre(dossier, plans_recus, acteur='operateur'):
+        def requete_redaction(dossier, plans_recus=None, acteur='operateur'):
             jetons = auth[acteur]
+            donnees = {'dossier_sha256': dossier['dossier_sha256']}
+            action = 'exporter_contexte_redaction'
+            if plans_recus is not None:
+                action = 'soumettre_plans_factuels'
+                donnees['plans'] = plans_recus
             statut, _, corps = request(app, '/api/executer', body=json.dumps({
-                'action': 'soumettre_plans_factuels', 'commande_id': commande_id,
+                'action': action, 'commande_id': commande_id,
                 'version_attendue': dossier['version'],
-                'donnees': {'dossier_sha256': dossier['dossier_sha256'], 'plans': plans_recus},
+                'donnees': donnees,
             }).encode(), HTTP_AUTHORIZATION=f"Bearer {jetons['session']}", HTTP_X_CSRF_TOKEN=jetons['csrf'])
             return statut, json.loads(corps)
 
-        assert soumettre(commande, plans)[0] == 400
+        assert requete_redaction(commande, plans)[0] == 400
+        assert requete_redaction(commande)[0] == 400
         faits_valides = valider_faits(commande, 'operateur', commande['registre']['registre_sha256'], True)
         dossiers.enregistrer(faits_valides, 1)
-        assert soumettre(faits_valides, plans, 'client-a')[0] == 401
-        assert soumettre(faits_valides, plans[:-1])[0] == 400
-        assert soumettre(commande, plans)[0] == 400
-        assert soumettre({**faits_valides, 'dossier_sha256': commande['dossier_sha256']}, plans)[0] == 400
-        etranger = asyncio.run(evaluer({**groupe, 'nom': 'Autre atelier fictif'}, 'temoin'))
-        assert soumettre(faits_valides, [{**plans[0], 'plan': etranger.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
-        plan_refuse = asyncio.run(evaluer({**groupe, 'promesse': 'Livraison gratuite demain.'}, 'promesse'))
-        assert soumettre(faits_valides, [{**plans[0], 'plan': plan_refuse.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
+        assert requete_redaction(faits_valides, plans, 'client-a')[0] == 401
+        assert requete_redaction(faits_valides, acteur='client-a')[0] == 401
+        assert requete_redaction(commande)[0] == 400
+        assert requete_redaction({**faits_valides, 'dossier_sha256': commande['dossier_sha256']})[0] == 400
+        statut, contexte = requete_redaction(faits_valides)
+        assert statut == 200 and contexte['pages'] == list(invitations)
+        assert contexte['dossier_sha256'] == faits_valides['dossier_sha256']
+        for entree in plans:
+            plan = json.loads(entree['plan'])
+            assert contexte['brief_sha256'] == plan['brief_sha256']
+            assert all(ref == contexte['references'][ref['id']]
+                       for affirmation in plan['affirmations'] for ref in affirmation['references'])
         assert dossiers.charger(commande_id) == faits_valides
-        statut, enregistre = soumettre(faits_valides, list(reversed(plans)))
+        assert requete_redaction(faits_valides, plans[:-1])[0] == 400
+        assert requete_redaction(commande, plans)[0] == 400
+        assert requete_redaction({**faits_valides, 'dossier_sha256': commande['dossier_sha256']}, plans)[0] == 400
+        etranger = asyncio.run(evaluer({**groupe, 'nom': 'Autre atelier fictif'}, 'temoin'))
+        assert requete_redaction(faits_valides, [{**plans[0], 'plan': etranger.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
+        plan_refuse = asyncio.run(evaluer({**groupe, 'promesse': 'Livraison gratuite demain.'}, 'promesse'))
+        assert requete_redaction(faits_valides, [{**plans[0], 'plan': plan_refuse.tentatives[0].texte_recu}, *plans[1:]])[0] == 400
+        assert dossiers.charger(commande_id) == faits_valides
+        statut, enregistre = requete_redaction(faits_valides, list(reversed(plans)))
         assert statut == 200 and enregistre['etat'] == 'contenus_a_valider'
         soumis = enregistre['dossier']
     pages = soumis['pieces']['pages']

@@ -57,6 +57,7 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <h3 id="import-plans-titre">Soumettre des plans factuels</h3>
 <p id="import-plans-aide"></p>
 <form id="plans-form" aria-labelledby="import-plans-titre" hidden>
+<button id="exporter-contexte" type="button">Télécharger le contexte de rédaction (JSON)</button>
 <div id="champs-plans"></div><button>Soumettre les plans pour validation</button></form></section>
 <section id="controle-final" aria-labelledby="controle-final-titre" hidden>
 <h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
@@ -512,6 +513,13 @@ $("plans-form").addEventListener("submit", event => {
   }, "Plans soumis. Une validation des contenus est nécessaire.",
      "Les plans ont été refusés. Vérifiez le brief, les plans et la version. Copiez votre saisie avant de recharger le dossier.");
 });
+$("exporter-contexte").addEventListener("click", () => run(async epoch => {
+  if (!compteEquipe || !current?.plans) throw Error();
+  const contexte = await post("/api/executer", {action:"exporter_contexte_redaction", commande_id:current.id,
+    version_attendue:current.version, donnees:{dossier_sha256:current.empreinte}}, epoch);
+  if (epoch !== generation) return;
+  telechargerBlob(new Blob([JSON.stringify(contexte, null, 2)], {type:"application/json"}), "contexte-redaction.json");
+}, "Téléchargement du contexte lancé.", "Le contexte ne peut pas être exporté. Vérifiez le brief et sa version."));
 $("revision-form").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.brief || busy) return;
@@ -549,13 +557,16 @@ $("download").addEventListener("click", () => run(async epoch => {
   if (response.headers.get("Content-Type") !== "application/zip") throw Error();
   const archive = await response.blob();
   if (epoch !== generation) throw Error();
-  const url = URL.createObjectURL(archive);
+  telechargerBlob(archive, "site.zip");
+}, "Téléchargement du ZIP lancé.", "Le ZIP est indisponible. Rechargez le dossier ou contactez l’agence."));
+function telechargerBlob(blob, nom) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.href = url; link.download = "site.zip";
+  link.href = url; link.download = nom;
   document.body.append(link);
   link.click(); link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}, "Téléchargement du ZIP lancé.", "Le ZIP est indisponible. Rechargez le dossier ou contactez l’agence."));
+}
 $("prepare-site").addEventListener("click", () => run(async epoch => {
   if (!current?.modePreparation) throw Error();
   const donnees = current.modePreparation === "standard" ? {configuration_par_defaut:true} : {};
