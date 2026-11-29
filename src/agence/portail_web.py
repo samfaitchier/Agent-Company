@@ -42,6 +42,12 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button>Charger</button></form>
 <section aria-labelledby="dossier-title"><h2 id="dossier-title">Dossier courant</h2>
 <p id="summary"></p><button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
+<section id="review" aria-labelledby="review-title" hidden>
+<h3 id="review-title"></h3><div id="review-content"></div>
+<form id="review-form">
+<button id="review-yes" type="submit" value="oui">Valider</button>
+<button id="review-no" type="submit" value="non">Refuser</button>
+</form></section>
 <pre id="dossier"></pre></section>
 <form id="action"><h2>Décision ou action explicite</h2>
 <p>Aucune validation humaine n'est automatique. Examinez le dossier et ses empreintes avant une décision.
@@ -65,6 +71,7 @@ form{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;border:1px solid
 input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea{min-height:6rem}
 button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
+#review-content{overflow-wrap:anywhere}#review-content p{white-space:pre-wrap}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
 @media(min-width:48rem){form{padding:1.5rem}body{padding:0 2rem}}'''
 
@@ -80,6 +87,7 @@ function clear() {
   document.querySelectorAll("input, textarea").forEach(el => { el.value = ""; });
   $("summary").textContent = ""; $("dossier").textContent = "";
   $("download").hidden = true;
+  $("review").hidden = true; $("review-content").replaceChildren();
   $("workspace").hidden = true; $("login").hidden = false;
   $("brief-mode").value = "simple"; modeBrief();
   status("Session locale fermée.");
@@ -139,12 +147,51 @@ async function post(path, payload, epoch, auth = true) {
   if (epoch !== generation || text.length > 4194304) throw Error();
   return JSON.parse(text);
 }
+function ajouterTexte(conteneur, balise, texte) {
+  const element = document.createElement(balise);
+  element.textContent = texte;
+  conteneur.append(element);
+  return element;
+}
+function afficherExamen(value) {
+  const zone = $("review-content");
+  $("review").hidden = true;
+  zone.replaceChildren();
+  const dossier = value.dossier;
+  let sujet;
+  if (value.etat === "faits_a_valider" && Array.isArray(dossier.registre?.faits)) {
+    sujet = "faits";
+    current.examen = {action:"valider_faits", cle:"registre_sha256", sha:dossier.registre.registre_sha256};
+    const liste = ajouterTexte(zone, "ul", "");
+    const sources = new Map(dossier.brief.sources.map(source => [source.id, source.reference]));
+    for (const fait of dossier.registre.faits) {
+      const provenance = sources.get(fait.source_id);
+      ajouterTexte(liste, "li", `${fait.cle} : ${fait.valeur}${provenance ? ` — ${provenance}` : ""}`);
+    }
+  } else if (value.etat === "contenus_a_valider" && Array.isArray(dossier.pieces?.pages)) {
+    sujet = "contenus";
+    current.examen = {action:"valider_contenus", cle:"pages_sha256", sha:dossier.pieces.pages_sha256};
+    for (const page of dossier.pieces.pages) {
+      ajouterTexte(zone, "h4", page.titre);
+      for (const bloc of page.blocs) {
+        ajouterTexte(zone, "h5", bloc.titre);
+        ajouterTexte(zone, "p", bloc.texte);
+      }
+    }
+  } else return;
+  if (!/^[0-9a-f]{64}$/.test(current.examen.sha)) { current.examen = null; return; }
+  $("review-title").textContent = sujet === "faits" ? "Faits à examiner" : "Contenus à examiner";
+  $("review-yes").textContent = `Valider les ${sujet}`;
+  $("review-no").textContent = `Refuser les ${sujet}`;
+  $("review").hidden = false;
+}
 async function show(value, epoch) {
   if (epoch !== generation || !object(value) || !identifier(value.commande_id) || !Number.isSafeInteger(value.version)
       || value.version < 1 || typeof value.etat !== "string" || !object(value.dossier)) throw Error();
   current = {id:value.commande_id, version:value.version};
   $("summary").textContent = "Commande " + current.id + " — version " + current.version + " — " + value.etat;
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
+  afficherExamen(value);
   $("download").hidden = true;
   $("load-id").value = current.id; $("load-version").value = String(current.version);
   if (!["contenus_valides", "site_controle", "livrable_local", "livre_local"].includes(value.etat)) return;
@@ -217,6 +264,18 @@ $("action").addEventListener("submit", event => {
     await show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
       donnees:editor("action-data",false)}, epoch), epoch);
   });
+});
+$("review-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const vote = event.submitter?.value;
+  return run(async epoch => {
+    if (!current?.examen || !["oui", "non"].includes(vote)) throw Error();
+    const {action, cle, sha} = current.examen;
+    const donnees = {[cle]:sha, acceptee:vote === "oui"};
+    await show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
+      donnees}, epoch), epoch);
+    if (epoch === generation) $("status").focus();
+  }, "Votre décision a été enregistrée.");
 });
 $("download").addEventListener("click", () => run(async epoch => {
   if (!current || !current.versionFlux) throw Error();
