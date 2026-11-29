@@ -8,12 +8,13 @@ from zipfile import ZipFile
 import json
 import os
 import shutil
+import sqlite3
 
 import pytest
 
 from src.agence.api_locale import ClientAgenceLocal
 from src.agence.contacts_clients import ApplicationContacts, BoiteContacts, router_applications
-from src.agence.contrats import empreinte
+from src.agence.contrats import ContratInvalide, empreinte
 from src.agence.depot_flux_web import ClientFluxWebLocal, DepotFluxWeb
 from src.agence.design import THEME_PAR_DEFAUT
 from src.agence.livraison_binaire import verifier_livraison_web
@@ -381,11 +382,13 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
     pages = [{"id": page, "titre": page.capitalize(), "blocs": [{"titre": "Offre", "texte": "Bouquets de saison"}]}
              for page in commande["pages"]]
     pages[0]["titre"] = " " * 120 + "Accueil"
-    for name in ("sources", "flux", "livraisons", "comptes"):
+    for name in ("sources", "flux", "livraisons", "comptes", "incidents"):
         (tmp_path / name).mkdir()
     sources = DepotDossiers(tmp_path / "sources")
     depot = DepotFluxWeb(tmp_path / "flux")
-    sdk = ClientFluxWebLocal(sources, depot, tmp_path / "livraisons")
+    sdk = ClientFluxWebLocal(sources, depot, tmp_path / "livraisons", racine_incidents=tmp_path / 'incidents')
+    with pytest.raises(ContratInvalide, match='racine_incidents_invalide'):
+        ClientFluxWebLocal(sources, depot, tmp_path / 'livraisons', racine_incidents=depot.racine)
     initial = ouvrir_commande(commande)
     sources.enregistrer(initial, 0)
     with PortailPersistant(ClientAgenceLocal(sources), str(tmp_path / "comptes")) as portal:
@@ -427,6 +430,8 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         attendu = preparer_paquet_web(construire_site_complet(commande, pages, THEME_PAR_DEFAUT, [], seo_attendu))
         assert json.loads(body)["paquet_sha256"] == empreinte(attendu["manifeste"])
         assert flux("livrer", 4, {"livraison_id": "premature", "archive": True}, version_flux=1)[0] == 400
+        with pytest.raises(ContratInvalide, match='livraison_indisponible'):
+            sdk.charger_incidents(ordre, 4, 1)
         assert not list((tmp_path / "livraisons").iterdir())
         decision = {"paquet_sha256": empreinte(attendu["manifeste"]), "avis_visuel": True, "acceptee": True}
         assert flux("decider", 4, decision, version_flux=1)[0] == 200
@@ -436,6 +441,36 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         with ZipFile(BytesIO(raw)) as archive:
             assert {name: archive.read(name) for name in archive.namelist()} == attendu["fichiers"]
             assert b"<form" not in archive.read("accueil.html")
+        params = (ordre, 4, 3)
+        assert sdk.charger_incidents(*params) == {'revision': 0, 'incidents': []}
+        suivi = sdk.signaler_incident(*params, 0, 'zip-mobile', 'affichage', 'Affichage fictif', 'operateur')
+        assert suivi['revision'] == 1
+        with pytest.raises(ContratInvalide, match='conflit_incidents'):
+            sdk.signaler_incident(*params, 0, 'autre', 'contenu', 'Conflit fictif', 'operateur')
+        chemin_db = tmp_path / 'incidents' / 'incidents-zip.sqlite3'
+        with sqlite3.connect(chemin_db) as connexion:
+            connexion.execute("CREATE TRIGGER refuser_resolution BEFORE UPDATE ON suivi "
+                              "BEGIN SELECT RAISE(ABORT, 'erreur simulee'); END")
+        connexion.close()
+        with pytest.raises(ContratInvalide, match='stockage_incidents_refuse'):
+            sdk.resoudre_incident(*params, 1, 'zip-mobile', 'b' * 64, 'operateur')
+        assert sdk.charger_incidents(*params) == suivi
+        with sqlite3.connect(chemin_db) as connexion:
+            connexion.execute('DROP TRIGGER refuser_resolution')
+        connexion.close()
+        resolution = sdk.resoudre_incident(*params, 1, 'zip-mobile', 'b' * 64, 'operateur')
+        assert resolution['revision'] == 2 and resolution['incidents'][0]['statut'] == 'resolution_declaree'
+        assert ClientFluxWebLocal(sources, depot, tmp_path / 'livraisons',
+                                  racine_incidents=tmp_path / 'incidents').charger_incidents(*params) == resolution
+        archive_path = tmp_path / 'livraisons' / 'final' / 'site.zip'
+        archive_path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        try:
+            with pytest.raises(ContratInvalide):
+                sdk.signaler_incident(*params, 2, 'altere', 'affichage', 'Archive altérée', 'operateur')
+        finally:
+            archive_path.write_bytes(raw)
+        assert sdk.charger_incidents(*params) == resolution
+        assert flux('telecharger', 4, {}, actor='client-a', version_flux=3)[2] == raw
         site = produire_site(valide, THEME_PAR_DEFAUT)
         sources.enregistrer(site, 4)
         site_relu = sources.charger(ordre)
@@ -449,4 +484,6 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         sources.enregistrer(resolu, 8)
         assert sources.charger(ordre)['pieces']['incidents'][0]['statut'] == 'resolution_declaree'
         assert flux('telecharger', 4, {}, actor='client-a', version_flux=3)[0] == 409
+        with pytest.raises(ContratInvalide, match='version_obsolete'):
+            sdk.charger_incidents(*params)
         assert (tmp_path / 'livraisons' / 'final' / 'site.zip').read_bytes() == raw

@@ -26,6 +26,8 @@ import threading
 from .contrats import ContratInvalide, enveloppe, empreinte, identifiant
 from .livraison import _inspect
 from .livraison_binaire import lire_archive_livraison_web
+from .incidents_zip import DepotIncidentsZip
+from .maintenance import _ajouter_incident, _resoudre_incident
 from .orchestration import _ouvrir
 from .orchestration_web import (serialiser_flux_web, charger_flux_web,
     preparer_flux_web, valider_flux_web, livrer_flux_web)
@@ -319,7 +321,7 @@ class DepotFluxWeb:
 
 class ClientFluxWebLocal:
     @_boundary
-    def __init__(self, depot_dossiers, depot_flux, racine_livraisons):
+    def __init__(self, depot_dossiers, depot_flux, racine_livraisons, *, racine_incidents=None):
         self._owner = threading.get_ident()
         if type(depot_dossiers) is not DepotDossiers or type(depot_flux) is not DepotFluxWeb:
             raise ContratInvalide('depot_invalide')
@@ -327,6 +329,13 @@ class ClientFluxWebLocal:
         self._sources, self._flux = depot_dossiers, depot_flux
         self._raw_delivery, self._delivery = _root(racine_livraisons)
         self._delivery_blocked = False
+        self._incidents = None
+        if racine_incidents is not None:
+            _, incidents = _root(racine_incidents)
+            for reservee in (self._sources.racine, self._flux.racine, self._delivery):
+                if incidents == reservee or incidents.is_relative_to(reservee):
+                    raise ContratInvalide('racine_incidents_invalide')
+            self._incidents = DepotIncidentsZip(incidents)
 
     def _owner_only(self):
         if threading.get_ident() != self._owner:
@@ -366,6 +375,34 @@ class ClientFluxWebLocal:
         if flux['etat'] != 'livre_local':
             raise ContratInvalide('livraison_indisponible')
         return lire_archive_livraison_web(flux['livraison'], self._delivery)
+
+    def _cle_incidents(self, commande_id, version_dossier, version_flux):
+        if self._incidents is None:
+            raise ContratInvalide('incidents_non_configures')
+        dossier, flux = self._current(commande_id, version_dossier, version_flux)
+        if flux['etat'] != 'livre_local':
+            raise ContratInvalide('livraison_indisponible')
+        lire_archive_livraison_web(flux['livraison'], self._delivery)
+        return empreinte([commande_id, dossier['dossier_sha256'], flux['livraison']['archive']['sha256']])
+
+    @_boundary
+    def charger_incidents(self, commande_id, version_dossier, version_flux):
+        cle = self._cle_incidents(commande_id, version_dossier, version_flux)
+        return self._incidents.charger(cle)
+
+    @_boundary
+    def signaler_incident(self, commande_id, version_dossier, version_flux, revision_attendue,
+                         incident_id, categorie, resume, auteur):
+        cle = self._cle_incidents(commande_id, version_dossier, version_flux)
+        return self._incidents.modifier(cle, revision_attendue,
+            lambda incidents: _ajouter_incident(incidents, incident_id, categorie, resume, auteur))
+
+    @_boundary
+    def resoudre_incident(self, commande_id, version_dossier, version_flux, revision_attendue,
+                         incident_id, preuve_sha256, auteur):
+        cle = self._cle_incidents(commande_id, version_dossier, version_flux)
+        return self._incidents.modifier(cle, revision_attendue,
+            lambda incidents: _resoudre_incident(incidents, incident_id, preuve_sha256, auteur))
 
     @_boundary
     def preparer(self, commande_id, version_dossier, theme, placements, seo, contact=None):
