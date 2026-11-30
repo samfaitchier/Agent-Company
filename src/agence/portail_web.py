@@ -54,7 +54,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <button id="download" type="button" hidden>Télécharger le site (ZIP)</button>
 <button id="prepare-site" type="button" hidden>Préparer la vitrine</button>
 <form id="saisie-pages" aria-labelledby="saisie-pages-titre" hidden>
-<h3 id="saisie-pages-titre">Saisir les contenus des pages</h3><div id="champs-pages"></div>
+<h3 id="saisie-pages-titre">Saisir les contenus des pages</h3>
+<p id="saisie-pages-aide" hidden>L’accord sur les faits reste valable. Modifiez au moins un contenu avant de soumettre les pages à une nouvelle revue.</p>
+<div id="champs-pages"></div>
 <button>Soumettre les pages pour validation</button></form>
 <section id="import-plans" aria-labelledby="import-plans-titre" hidden>
 <h3 id="import-plans-titre">Soumettre des plans factuels</h3>
@@ -477,33 +479,46 @@ function afficherExamen(value) {
   $("review-no").textContent = `Refuser les ${sujet}`;
   $("review").hidden = false;
 }
-function afficherSaisiePages(brief) {
+function afficherSaisiePages(brief, pagesRefusees) {
   const form = $("saisie-pages"), champs = $("champs-pages");
   form.hidden = true;
   champs.replaceChildren();
   if (!Array.isArray(brief?.pages) || !brief.pages.length || brief.pages.length > 8) return;
+  const corriger = Array.isArray(pagesRefusees);
+  $("saisie-pages-titre").textContent = corriger ? "Corriger les contenus refusés" : "Saisir les contenus des pages";
+  $("saisie-pages-aide").hidden = !corriger;
+  const anciennes = new Map((pagesRefusees ?? []).map(page => [page.id, page]));
   current.pages = brief.pages.map(id => {
     const groupe = ajouterTexte(champs, "fieldset", "");
     ajouterTexte(groupe, "legend", `Page ${id}`);
-    const champsPage = [["Titre de la page", "input", 200], ["Titre du bloc", "input", 200],
-                        ["Texte du bloc", "textarea", 10000]];
-    const [titre, titreBloc, texte] = champsPage.map(([nom, balise, maximum]) => {
+    const ancien = anciennes.get(id);
+    const champTexte = (nom, balise, maximum, valeur = "") => {
       const label = ajouterTexte(groupe, "label", nom);
       const champ = ajouterTexte(label, balise, "");
       champ.required = true;
       champ.maxLength = maximum;
+      champ.value = valeur;
       champ.addEventListener("input", () => champ.setCustomValidity(""));
       return champ;
+    };
+    const baliseTitre = corriger ? "textarea" : "input";
+    const titre = champTexte("Titre de la page", baliseTitre, 200, ancien?.titre);
+    const blocs = (ancien?.blocs ?? [{}]).map((bloc, index) => {
+      const suffixe = corriger ? ` ${index + 1}` : "";
+      return {
+        titre:champTexte("Titre du bloc" + suffixe, baliseTitre, 200, bloc.titre),
+        texte:champTexte("Texte du bloc" + suffixe, "textarea", 10000, bloc.texte),
+      };
     });
     let inclureAdresse;
-    if (compteEquipe && current.adresse) {
+    if (!corriger && compteEquipe && current.adresse) {
       const label = ajouterTexte(groupe, "label", "");
       label.className = "adresse-page";
       inclureAdresse = ajouterTexte(label, "input", "");
       inclureAdresse.type = "checkbox";
       label.append(` Ajouter l’adresse publique validée sur cette page : ${current.adresse}`);
     }
-    return {id, titre, titreBloc, texte, inclureAdresse};
+    return {id, titre, blocs, inclureAdresse};
   });
   form.hidden = false;
 }
@@ -548,7 +563,8 @@ async function show(value, epoch) {
   afficherEtapeFlux();
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
-  afficherSaisiePages(value.etat === "faits_valides" ? current.brief : null);
+  afficherSaisiePages(["faits_valides", "contenus_refuses"].includes(value.etat) ? current.brief : null,
+    value.etat === "contenus_refuses" ? value.dossier.pieces.pages : undefined);
   afficherIncidents(value.dossier);
   afficherImportPlans(value.etat === "faits_valides" ? current.brief : null);
   $("download").hidden = true;
@@ -665,8 +681,8 @@ $("revision-adresse").addEventListener("input", event => {
 $("saisie-pages").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.pages || busy) return;
-  for (const {titre, titreBloc, texte} of current.pages) {
-    for (const champ of [titre, titreBloc, texte]) {
+  for (const {titre, blocs} of current.pages) {
+    for (const champ of [titre, ...blocs.flatMap(bloc => [bloc.titre, bloc.texte])]) {
       if (champ.value.trim()) continue;
       champ.setCustomValidity("Renseignez ce champ.");
       champ.reportValidity();
@@ -674,10 +690,10 @@ $("saisie-pages").addEventListener("submit", event => {
     }
   }
   return run(async epoch => {
-    const pages = current.pages.map(({id, titre, titreBloc, texte, inclureAdresse}) => {
-      const blocs = [{titre:titreBloc.value, texte:texte.value}];
-      if (inclureAdresse?.checked) blocs.push({titre:"Adresse du commerce", texte:current.adresse});
-      return {id, titre:titre.value, blocs};
+    const pages = current.pages.map(({id, titre, blocs, inclureAdresse}) => {
+      const contenus = blocs.map(bloc => ({titre:bloc.titre.value, texte:bloc.texte.value}));
+      if (inclureAdresse?.checked) contenus.push({titre:"Adresse du commerce", texte:current.adresse});
+      return {id, titre:titre.value, blocs:contenus};
     });
     await show(await post("/api/executer", {action:"soumettre_contenus", commande_id:current.id,
       version_attendue:current.version, donnees:{pages}}, epoch), epoch);
