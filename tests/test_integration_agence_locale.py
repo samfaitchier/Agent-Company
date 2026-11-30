@@ -323,6 +323,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
             **decision, "auteur": "operateur", "publication_autorisee": False,
         }})
         assert flux("charger", actor="client-a", data=controle) == (200, decided)
+        assert telecharger(action="apercu_zip", actor="operateur", vf=2)[0] == 400
         if not acceptee:
             assert decided["etat"] == "refuse"
             assert telecharger(vf=2)[0] == 400
