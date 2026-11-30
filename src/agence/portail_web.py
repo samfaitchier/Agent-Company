@@ -31,7 +31,10 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <textarea id="offre" maxlength="2000" aria-describedby="offre-aide" required></textarea>
 <p id="offre-aide">Décrivez une offre que le commerce propose. Votre déclaration sera soumise à validation.</p>
 <label for="ambiance">Ambiance (facultatif)</label><input id="ambiance" maxlength="150" aria-describedby="ambiance-aide">
-<p id="ambiance-aide">Décrivez l’ambiance du commerce. Cette déclaration est requise pour soumettre des plans factuels.</p></div>
+<p id="ambiance-aide">Décrivez l’ambiance du commerce. Cette déclaration est requise pour soumettre des plans factuels.</p>
+<label for="adresse">Adresse publique du commerce (facultatif)</label>
+<input id="adresse" maxlength="250" aria-describedby="adresse-aide">
+<p id="adresse-aide">Indiquez uniquement une adresse destinée à figurer sur la vitrine. Elle sera soumise à validation.</p></div>
 <div id="brief-avance" class="champs-brief" hidden>
 <label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required disabled></textarea>
 <label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required disabled></textarea>
@@ -99,6 +102,9 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <div id="revision-ambiance-zone" class="champs-brief" hidden>
 <label for="revision-ambiance">Ambiance</label><input id="revision-ambiance" maxlength="150" disabled>
 <label for="revision-offre">Offre principale</label><textarea id="revision-offre" maxlength="2000" required disabled></textarea>
+<label for="revision-adresse">Adresse publique du commerce (facultatif)</label>
+<input id="revision-adresse" maxlength="250" aria-describedby="revision-adresse-aide" disabled>
+<p id="revision-adresse-aide">Indiquez uniquement une adresse publique. Effacer ce champ la retire du brief courant. Les versions précédentes restent dans l’historique.</p>
 </div>
 <p id="revision-aide">Les faits devront être validés à nouveau et le ZIP précédent sera retiré du dossier courant.</p>
 <button>Enregistrer la révision</button>
@@ -211,7 +217,8 @@ function modeBrief() {
     $("brief-mode").value = "avance";
   }
   const avance = $("brief-mode").value === "avance";
-  $("brief-simple").hidden = avance; $("offre").disabled = avance; $("ambiance").disabled = avance;
+  $("brief-simple").hidden = avance;
+  for (const id of ["offre", "ambiance", "adresse"]) $(id).disabled = avance;
   $("brief-avance").hidden = !avance;
   for (const id of ["faits", "sources", "exigences"]) $(id).disabled = !avance;
 }
@@ -221,9 +228,12 @@ async function declaration() {
   }
   const offre = $("offre").value.trim();
   const ambiance = $("ambiance").value.trim();
-  if (!offre || offre.length > 2000 || ambiance.length > 150 || !globalThis.crypto?.subtle) throw Error();
+  const adresse = $("adresse").value.trim();
+  if (!offre || offre.length > 2000 || ambiance.length > 150 || adresse.length > 250
+      || !globalThis.crypto?.subtle) throw Error();
   const faits = [{id:"offre-principale", cle:"offre", valeur:offre, source_id:"declaration-client"}];
   if (ambiance) faits.push({id:"ambiance", cle:"ambiance", valeur:ambiance, source_id:"declaration-ambiance"});
+  if (adresse) faits.push({id:"adresse", cle:"adresse", valeur:adresse, source_id:"declaration-adresse"});
   const sources = await Promise.all(faits.map(fait => sourceDeclaration(fait.source_id, fait.valeur)));
   return {faits, sources, exigences:[]};
 }
@@ -235,6 +245,7 @@ async function sourceDeclaration(id, texte) {
 async function afficherRevisionAmbiance(brief, epoch) {
   const champ = $("revision-ambiance");
   const champOffre = $("revision-offre");
+  const champAdresse = $("revision-adresse");
   $("revision-ambiance-zone").hidden = true;
   $("revision-titre").textContent = "Modifier l’objectif du brief";
   champ.disabled = true; champ.required = false; champ.value = "";
@@ -242,15 +253,21 @@ async function afficherRevisionAmbiance(brief, epoch) {
   champOffre.disabled = true;
   champOffre.value = "";
   champOffre.setCustomValidity("");
+  champAdresse.disabled = true;
+  champAdresse.value = "";
+  champAdresse.setCustomValidity("");
   const offre = brief?.faits?.find(fait => fait.id === "offre-principale" && fait.cle === "offre"
     && fait.source_id === "declaration-client");
   const ambiance = brief?.faits?.find(fait => fait.id === "ambiance" && fait.cle === "ambiance"
     && fait.source_id === "declaration-ambiance");
-  const nombre = ambiance ? 2 : 1;
+  const adresse = brief?.faits?.find(fait => fait.id === "adresse" && fait.cle === "adresse"
+    && fait.source_id === "declaration-adresse");
+  const nombre = 1 + Number(Boolean(ambiance)) + Number(Boolean(adresse));
   if (!globalThis.crypto?.subtle || !offre || offre.valeur.length > 2000
       || offre.valeur.includes("\r") || brief.faits.length !== nombre
       || brief.sources.length !== nombre || brief.exigences.length) return;
   if (ambiance && (ambiance.valeur.length > 150 || /[\r\n]/.test(ambiance.valeur))) return;
+  if (adresse && (adresse.valeur.length > 250 || /[\r\n]/.test(adresse.valeur))) return;
   try {
     for (const fait of brief.faits) {
       if (fait.valeur.trim() !== fait.valeur) return;
@@ -267,7 +284,10 @@ async function afficherRevisionAmbiance(brief, epoch) {
   champ.value = ambiance?.valeur ?? "";
   champOffre.value = offre.valeur;
   champOffre.disabled = false;
+  champAdresse.value = adresse?.valeur ?? "";
+  champAdresse.disabled = false;
   current.ambiance = champ.value;
+  current.adresse = champAdresse.value;
 }
 async function postResponse(path, payload, epoch, auth = true) {
   if (epoch !== generation) throw Error();
@@ -629,6 +649,10 @@ $("revision-ambiance").addEventListener("input", event => {
   event.target.setCustomValidity("");
   $("revision-objectif").setCustomValidity("");
 });
+$("revision-adresse").addEventListener("input", event => {
+  event.target.setCustomValidity("");
+  $("revision-objectif").setCustomValidity("");
+});
 $("saisie-pages").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.pages || busy) return;
@@ -681,7 +705,10 @@ $("revision-form").addEventListener("submit", event => {
   const champAmbiance = $("revision-ambiance");
   const ambiance = champAmbiance.value.trim();
   const ambianceModifiee = !champAmbiance.disabled && ambiance !== current.ambiance;
-  if (!objectif.trim() || (objectif === current.brief.objectif && !offreModifiee && !ambianceModifiee)) {
+  const champAdresse = $("revision-adresse");
+  const adresse = champAdresse.value.trim();
+  const adresseModifiee = !champAdresse.disabled && adresse !== current.adresse;
+  if (!objectif.trim() || (objectif === current.brief.objectif && !offreModifiee && !ambianceModifiee && !adresseModifiee)) {
     champ.setCustomValidity("Modifiez au moins un champ du brief.");
     champ.reportValidity();
     return;
@@ -696,6 +723,11 @@ $("revision-form").addEventListener("submit", event => {
     champAmbiance.reportValidity();
     return;
   }
+  if (adresseModifiee && adresse.length > 250) {
+    champAdresse.setCustomValidity("Renseignez une adresse de 250 caractères au maximum.");
+    champAdresse.reportValidity();
+    return;
+  }
   return run(async epoch => {
     const commande = {...current.brief, objectif};
     if (offreModifiee) {
@@ -708,6 +740,15 @@ $("revision-form").addEventListener("submit", event => {
       const source = await sourceDeclaration(fait.source_id, ambiance);
       commande.faits = [...commande.faits.filter(element => element.id !== fait.id), fait];
       commande.sources = [...commande.sources.filter(element => element.id !== source.id), source];
+    }
+    if (adresseModifiee) {
+      commande.faits = commande.faits.filter(element => element.id !== "adresse");
+      commande.sources = commande.sources.filter(element => element.id !== "declaration-adresse");
+      if (adresse) {
+        const source = await sourceDeclaration("declaration-adresse", adresse);
+        commande.faits.push({id:"adresse", cle:"adresse", valeur:adresse, source_id:source.id});
+        commande.sources.push(source);
+      }
     }
     await show(await post("/api/executer", {action:"modifier_brief", commande_id:current.id,
       version_attendue:current.version, donnees:{commande}}, epoch), epoch);
