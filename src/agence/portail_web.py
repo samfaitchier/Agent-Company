@@ -577,6 +577,16 @@ function afficherImportPlans(brief) {
     return;
   }
   $("import-plans-aide").textContent = "Collez un plan JSON du rédacteur pour chaque page. Le nom, le secteur, les offres distinctes et l’ambiance doivent tenir sur une ligne de 150 caractères au maximum chacun.";
+  const aNumerique = /\p{Number}/u;
+  const valeurs = [
+    brief.commerce?.nom,
+    brief.commerce?.secteur,
+    ...offres.map(o => o.valeur),
+    ambiances[0]?.valeur
+  ].filter(v => typeof v === "string");
+  if (valeurs.some(v => aNumerique.test(v))) {
+    $("import-plans-aide").textContent += " Attention : la vérification actuelle refuse les chiffres, y compris lorsque le brief les déclare.";
+  }
   current.plans = brief.pages.map(page_id => {
     const label = ajouterTexte(champs, "label", `Plan de la page ${page_id}`);
     const champ = ajouterTexte(label, "textarea", "");
