@@ -92,11 +92,16 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         "sources": [{"id": "brief", "reference": "Déclaration fictive", "sha256": "a" * 64}],
         "exigences": ["Aucune publication externe"],
     }
+    adresse = "12 rue de la Vitrine fictive"
+    commande["faits"].append(
+        {"id": "adresse", "cle": "adresse", "valeur": adresse, "source_id": "brief"},
+    )
     pages = [
         {"id": name, "titre": name.capitalize(),
          "blocs": [{"titre": "Offre déclarée", "texte": "Fleurs de saison"}]}
         for name in commande["pages"]
     ]
+    pages[1]["blocs"].append({"titre": "Adresse du commerce", "texte": adresse})
     order = commande["commande_id"]
 
     for name in ("sources", "flux", "livraisons", "comptes", "contacts"):
@@ -309,6 +314,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert verifier_livraison_web(stored["livraison"], deliveries)
         with ZipFile(deliveries / "final" / "site.zip") as archive:
             assert {name: archive.read(name) for name in archive.namelist()} == package["fichiers"]
+            assert adresse.encode() in archive.read("offres.html")
         archive_path = deliveries / "final" / "site.zip"
         archive_bytes = archive_path.read_bytes()
         status, headers, downloaded = telecharger()
@@ -354,6 +360,8 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert revise["etat"] == "faits_a_valider" and revise["dossier"]["accords"] == {}
         historique = revise["dossier"]["pieces"]["revision"]["archive"]
         assert historique["version"] == 4 and historique["accords"] == valide["accords"]
+        assert historique["brief"]["faits"] == commande["faits"]
+        assert all(fait["cle"] != "adresse" for fait in revise["dossier"]["brief"]["faits"])
         assert all(path.read_bytes() == raw for path, raw in source_files.items())
         assert telecharger()[0] == 409
         assert telecharger(version=5)[0] == 400
@@ -382,6 +390,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         with ZipFile(BytesIO(zip_revise)) as archive:
             assert {name: archive.read(name) for name in archive.namelist()} == attendu_revise["fichiers"]
             assert nouvelle_offre.encode() in archive.read("accueil.html")
+            assert all(adresse.encode() not in archive.read(name) for name in archive.namelist() if name.endswith(".html"))
         assert telecharger()[0] == 409
         assert archive_path.read_bytes() == archive_bytes
     finally:
