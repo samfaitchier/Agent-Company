@@ -31,12 +31,11 @@ class FauxProxy:
 
 @asynccontextmanager
 async def faux_proxy(*reponses, repondre=None, jeton_attendu=JETON_TEST):
-    proxy, taches = FauxProxy(), set()
+    proxy, connexions = FauxProxy(), {}
     fixtures = list(reponses) or [{"json": message()}]
+    fermeture = False
 
     async def traiter(reader, writer):
-        tache = asyncio.current_task()
-        taches.add(tache)
         try:
             header = await reader.readuntil(b"\r\n\r\n")
             lignes = header.decode("latin-1").split("\r\n")
@@ -71,9 +70,16 @@ async def faux_proxy(*reponses, repondre=None, jeton_attendu=JETON_TEST):
             proxy.fermetures += 1
             writer.close()
             writer.transport.abort()
-            taches.discard(tache)
 
-    server = await asyncio.start_server(traiter, "127.0.0.1", 0, limit=65536)
+    def connecter(reader, writer):
+        if fermeture:
+            writer.transport.abort()
+            return
+        tache = asyncio.create_task(traiter(reader, writer))
+        connexions[tache] = writer
+        tache.add_done_callback(connexions.pop)
+
+    server = await asyncio.start_server(connecter, "127.0.0.1", 0, limit=65536)
     port = server.sockets[0].getsockname()[1]
     assert port != 8082
     proxy.url = f"http://127.0.0.1:{port}"
@@ -81,9 +87,14 @@ async def faux_proxy(*reponses, repondre=None, jeton_attendu=JETON_TEST):
     try:
         yield proxy
     finally:
+        fermeture = True
         server.close()
-        await server.wait_closed()
-        for tache in list(taches):
-            tache.cancel()
-        await asyncio.gather(*list(taches), return_exceptions=True)
-        PORTS_SIMULES.discard(port)
+        try:
+            actives = list(connexions.items())
+            for tache, writer in actives:
+                writer.transport.abort()
+                tache.cancel()
+            await asyncio.gather(*(tache for tache, _ in actives), return_exceptions=True)
+            await server.wait_closed()
+        finally:
+            PORTS_SIMULES.discard(port)

@@ -119,6 +119,31 @@ def test_t10_deadline_totale_meme_si_octets_progressifs(fixture):
     asyncio.run(scenario())
 
 
+def test_le_proxy_simule_se_ferme_avec_une_connexion_encore_ouverte():
+    async def scenario():
+        requete_recue = asyncio.Event()
+
+        def repondre(_):
+            requete_recue.set()
+            return {"attendre_fermeture": True}
+
+        writer = None
+        try:
+            async with asyncio.timeout(2):
+                async with faux_proxy(repondre=repondre) as proxy:
+                    port = int(proxy.url.rsplit(":", 1)[-1])
+                    _, writer = await asyncio.open_connection("127.0.0.1", port)
+                    writer.write(b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+                    await writer.drain()
+                    await requete_recue.wait()
+                assert proxy.fermetures == 1
+        finally:
+            if writer is not None:
+                writer.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("contenu", [[], [{"type": "text", "text": " \n"}],
     [{"type": "thinking", "thinking": "interne"}]])
 def test_t11_http200_sans_texte_exploitable(contenu):
