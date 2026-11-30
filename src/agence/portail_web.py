@@ -139,6 +139,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #incidents-detail p,#incidents-zip-detail p{white-space:pre-wrap}
 #champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
 #champs-pages label{display:grid;gap:.25rem;min-width:0}
+#champs-pages .adresse-page{display:block;overflow-wrap:anywhere}
 #champs-pages legend{overflow-wrap:anywhere}
 #champs-plans label{display:grid;gap:.25rem;overflow-wrap:anywhere}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
@@ -494,7 +495,15 @@ function afficherSaisiePages(brief) {
       champ.addEventListener("input", () => champ.setCustomValidity(""));
       return champ;
     });
-    return {id, titre, titreBloc, texte};
+    let inclureAdresse;
+    if (compteEquipe && current.adresse) {
+      const label = ajouterTexte(groupe, "label", "");
+      label.className = "adresse-page";
+      inclureAdresse = ajouterTexte(label, "input", "");
+      inclureAdresse.type = "checkbox";
+      label.append(` Ajouter l’adresse publique validée sur cette page : ${current.adresse}`);
+    }
+    return {id, titre, titreBloc, texte, inclureAdresse};
   });
   form.hidden = false;
 }
@@ -665,9 +674,11 @@ $("saisie-pages").addEventListener("submit", event => {
     }
   }
   return run(async epoch => {
-    const pages = current.pages.map(({id, titre, titreBloc, texte}) => ({
-      id, titre:titre.value, blocs:[{titre:titreBloc.value, texte:texte.value}],
-    }));
+    const pages = current.pages.map(({id, titre, titreBloc, texte, inclureAdresse}) => {
+      const blocs = [{titre:titreBloc.value, texte:texte.value}];
+      if (inclureAdresse?.checked) blocs.push({titre:"Adresse du commerce", texte:current.adresse});
+      return {id, titre:titre.value, blocs};
+    });
     await show(await post("/api/executer", {action:"soumettre_contenus", commande_id:current.id,
       version_attendue:current.version, donnees:{pages}}, epoch), epoch);
     if (epoch === generation) $("status").focus();
