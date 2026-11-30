@@ -24,10 +24,10 @@ from tests.proxy_simule import JETON_TEST, faux_proxy, message
 from tests.test_integration_agence_locale import HOST, request
 
 
-def groupes():
-    path = Path(__file__).with_name('data') / 'corpus_factuel_plans_independants_v1.json'
+def groupes(version, empreinte_attendue):
+    path = Path(__file__).with_name('data') / f'corpus_factuel_plans_independants_{version}.json'
     raw = path.read_bytes().replace(b'\r\n', b'\n')
-    assert hashlib.sha256(raw).hexdigest() == '564b520924392df74fd042d3458a18879e45a4cb89d06886e87c7d4a925cf595'
+    assert hashlib.sha256(raw).hexdigest() == empreinte_attendue
     return json.loads(raw)
 
 
@@ -67,7 +67,8 @@ async def evaluer(groupe, variante, invitation='Laissez vos envies guider votre 
     return resultat
 
 
-@pytest.mark.parametrize('groupe', groupes(), ids=lambda groupe: groupe['id'])
+@pytest.mark.parametrize('groupe', groupes('v1', '564b520924392df74fd042d3458a18879e45a4cb89d06886e87c7d4a925cf595'),
+                         ids=lambda groupe: groupe['id'])
 @pytest.mark.parametrize('variante', ['temoin', 'positif', 'negation', 'promesse', 'ambigu'])
 def test_plan_independant_conserve_la_revue_humaine(groupe, variante):
     resultat = asyncio.run(evaluer(groupe, variante))
@@ -80,6 +81,22 @@ def test_plan_independant_conserve_la_revue_humaine(groupe, variante):
     else:
         assert groupe[variante] in resultat.livrable
     if variante not in {'temoin', 'positif'}:
+        assert not resultat.controles_conformes
+        assert not controle.affirmations[-1].soutien_demontre
+
+
+@pytest.mark.parametrize('groupe', groupes('v2', '6cb180ac2afe76923612ee67fe68903735f96520857fe5cd712b66ea1a6e9ec8'),
+                         ids=lambda groupe: groupe['id'])
+@pytest.mark.parametrize('variante', ['temoin', 'positif', 'negation', 'promesse'])
+def test_second_corpus_independant_preserve_les_garde_fous(groupe, variante):
+    resultat = asyncio.run(evaluer(groupe, variante))
+    controle = resultat.tentatives[0].controle
+    assert resultat.execution_technique and controle.references_valides
+    assert controle.document is not None
+    assert resultat.revue_humaine_requise and not resultat.publication_autorisee
+    if variante == 'temoin' and groupe['id'] == 'cannage':
+        assert resultat.controles_conformes, controle.codes
+    if variante in {'negation', 'promesse'}:
         assert not resultat.controles_conformes
         assert not controle.affirmations[-1].soutien_demontre
 

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "cannage",
+    "nom": "La Trame du Faubourg",
+    "type_commerce": "atelier de cannage",
+    "offre": "Remplacement du cannage naturel des assises de chaises",
+    "positif": "L’atelier refait en fibres naturelles le cannage des assises de chaises.",
+    "negation": "L’atelier ne remplace pas le cannage naturel des assises de chaises.",
+    "promesse": "Le remplacement du cannage naturel inclut la remise en état du cadre en bois."
+  },
+  {
+    "id": "jeux-weekend",
+    "nom": "Le Pion d’Angle",
+    "type_commerce": "magasin de jeux de société",
+    "offre": "Location de jeux de stratégie pour le week-end",
+    "positif": "Vous pouvez louer des jeux de stratégie le temps d’un week-end.",
+    "negation": "La boutique ne loue pas de jeux de stratégie pour le week-end.",
+    "promesse": "La location de jeux de stratégie pour le week-end se fait sans caution."
+  },
+  {
+    "id": "toilettage",
+    "nom": "Patte Douce",
+    "type_commerce": "salon de toilettage canin",
+    "offre": "Toilettage des chiens de petite taille sur rendez-vous",
+    "positif": "Les petits chiens sont reçus pour leur toilettage sur réservation.",
+    "negation": "Vous pouvez venir sans rendez-vous pour faire toiletter votre petit chien.",
+    "promesse": "Le toilettage des petits chiens sur rendez-vous comprend la coupe des griffes."
+  },
+  {
+    "id": "vhs",
+    "nom": "Mémoire sur Bande",
+    "type_commerce": "atelier de numérisation vidéo",
+    "offre": "Conversion de cassettes VHS en fichiers MP4 sur une clé USB fournie par le client",
+    "positif": "Apportez votre clé USB, l’atelier y copiera les vidéos de vos cassettes VHS au format MP4.",
+    "negation": "La numérisation des VHS ne produit pas de fichiers MP4.",
+    "promesse": "Les fichiers MP4 issus de vos cassettes VHS sont aussi sauvegardés en ligne pendant un an."
+  }
+]
