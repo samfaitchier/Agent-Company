@@ -123,8 +123,18 @@ def valider_faits(dossier, auteur, registre_sha256, acceptee):
 
 
 def soumettre_contenus(dossier, pages):
-    d = _ouvrir(dossier); _etat(d, 'faits_valides')
-    return _soumettre_pages(d, pages)
+    d = _ouvrir(dossier); _etat(d, 'faits_valides', 'contenus_refuses')
+    if d['etat'] == 'faits_valides':
+        return _soumettre_pages(d, pages)
+    _accord(d['accords'].get('contenus'), d['pieces']['pages_sha256'], False)
+    precedentes = {page['id']: page for page in d['pieces']['pages']}
+    # The rejected proposal and decision remain in the predecessor snapshot.
+    del d['accords']['contenus']
+    d['pieces'].pop('provenance_redaction', None)
+    corrige = _soumettre_pages(d, pages)
+    if {page['id']: page for page in corrige['pieces']['pages']} == precedentes:
+        raise ContratInvalide('contenus_inchanges')
+    return corrige
 
 
 def soumettre_plans_factuels(dossier, dossier_sha256, plans):

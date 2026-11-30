@@ -33,6 +33,41 @@ HOST = "localhost:8080"
 PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQUDAAAACkAGE0Zn1yAAAAAElFTkSuQmCC")
 
 
+def test_correction_contenus_refuses_conserve_accord_et_historique(tmp_path):
+    depot = DepotDossiers(tmp_path)
+    dossier = ouvrir_commande({
+        "commande_id": "correction",
+        "commerce": {"nom": "Commerce fictif", "secteur": "fleuriste"},
+        "objectif": "Présenter l’offre", "pages": ["accueil", "offres"],
+        "faits": [{"id": "offre", "cle": "offre", "valeur": "Fleurs de saison", "source_id": "client"}],
+        "sources": [{"id": "client", "reference": "Déclaration fictive", "sha256": "a" * 64}],
+        "exigences": [],
+    })
+    faits = valider_faits(dossier, "client", dossier["registre"]["registre_sha256"], True)
+    pages = [
+        {"id": page_id, "titre": page_id.capitalize(), "blocs": [{"titre": "Offre", "texte": "Fleurs de saison"}]}
+        for page_id in ("accueil", "offres")
+    ]
+    soumis = soumettre_contenus(faits, pages)
+    refuse = valider_contenus(soumis, "client", empreinte(pages), False)
+    for etape in (dossier, faits, soumis, refuse):
+        depot.enregistrer(etape, etape["version"] - 1)
+    with pytest.raises(ContratInvalide, match="contenus_inchanges"):
+        soumettre_contenus(refuse, pages)
+    with pytest.raises(ContratInvalide, match="contenus_inchanges"):
+        soumettre_contenus(refuse, list(reversed(pages)))
+    correction = [{**pages[0], "titre": "Fleurs de saison"}, pages[1]]
+    corrige = soumettre_contenus(refuse, correction)
+    depot.enregistrer(corrige, refuse["version"])
+    assert corrige["etat"] == "contenus_a_valider"
+    assert corrige["accords"] == {"faits": faits["accords"]["faits"]}
+    assert corrige["predecesseur_sha256"] == refuse["dossier_sha256"]
+    assert depot.charger("correction", refuse["version"]) == refuse
+    with pytest.raises(ContratInvalide, match="accord_invalide"):
+        valider_contenus(corrige, "client", empreinte(pages), True)
+    assert valider_contenus(corrige, "client", empreinte(correction), True)["etat"] == "contenus_valides"
+
+
 def request(app, path, *, method="POST", body=b"", content_type="application/json", **headers):
     env = {
         "PATH_INFO": path, "REQUEST_METHOD": method, "HTTP_HOST": HOST,
