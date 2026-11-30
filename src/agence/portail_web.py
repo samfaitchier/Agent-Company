@@ -63,6 +63,7 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <h3 id="controle-final-titre">Contrôle final de la vitrine</h3><div id="controle-final-detail"></div>
 <div id="decision-finale" hidden>
 <div><input type="checkbox" id="avis-visuel"> <label for="avis-visuel">J’ai examiné visuellement cette version de la vitrine</label></div>
+<button id="apercu-zip" type="button">Télécharger la vitrine à contrôler</button>
 <button type="button" id="accepter-vitrine" disabled>Accepter la vitrine</button>
 <button type="button" id="refuser-vitrine">Refuser la vitrine</button></div>
 <button id="livrer-zip" type="button" hidden>Livrer le site (ZIP)</button></section>
@@ -807,6 +808,16 @@ $("livrer-zip").addEventListener("click", () => run(async epoch => {
 $("avis-visuel").addEventListener("change", event => {
   $("accepter-vitrine").disabled = !event.target.checked;
 });
+$("apercu-zip").addEventListener("click", () => run(async epoch => {
+  const examen = current?.decisionFinale;
+  if (!examen) throw Error();
+  const response = await postResponse("/api/flux", {action:"apercu_zip", commande_id:current.id,
+    version_dossier:current.version, version_flux:examen.version_flux, donnees:{}}, epoch);
+  if (response.headers.get("Content-Type") !== "application/zip") throw Error();
+  const archive = await response.blob();
+  if (epoch !== generation || current?.decisionFinale !== examen) return;
+  telechargerBlob(archive, "vitrine-a-controler.zip");
+}, "Téléchargement de la vitrine à contrôler lancé.", "Aperçu indisponible. Rechargez le dossier."));
 function deciderVitrine(acceptee) {
   return run(async epoch => {
     const examen = current?.decisionFinale;

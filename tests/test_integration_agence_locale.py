@@ -163,14 +163,14 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
             return appel("/api/flux", {"action": action, "commande_id": order,
                          "version_dossier": version, "version_flux": vf, "donnees": data or {}}, actor, csrf)
 
-        def telecharger(*, actor="client-a", csrf=None, version=4, vf=3):
+        def telecharger(*, actor="client-a", csrf=None, version=4, vf=3, action="telecharger"):
             headers = {}
             if actor:
                 credentials = auth[actor]
                 headers = {"HTTP_AUTHORIZATION": f"Bearer {credentials['session']}",
                            "HTTP_X_CSRF_TOKEN": csrf if csrf is not None else credentials["csrf"]}
             return request(app, "/api/flux", body=json.dumps({
-                "action": "telecharger", "commande_id": order, "version_dossier": version,
+                "action": action, "commande_id": order, "version_dossier": version,
                 "version_flux": vf, "donnees": {},
             }).encode(), **headers)
 
@@ -261,6 +261,12 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("charger", data={"inclure_controle": 1})[0] == 400
         assert "archive_disponible" not in pending
         assert telecharger(vf=1)[0] == 400
+        status, headers, apercu = telecharger(action="apercu_zip", actor="operateur", vf=1)
+        assert status == 200
+        assert headers["Content-Disposition"] == 'attachment; filename="vitrine-a-controler.zip"'
+        assert telecharger(action="apercu_zip", vf=1)[0] == 400
+        assert telecharger(action="apercu_zip", actor="operateur", vf=2)[0] == 409
+        assert not list(deliveries.iterdir())
         assert flux("charger", actor="client-a", version=None) == (200, pending)
         assert flux("charger", actor="client-b", version=None) == (400, {"erreur": "operation_refusee"})
         decision = {"paquet_sha256": pending["paquet_sha256"], "avis_visuel": True, "acceptee": acceptee}
@@ -307,6 +313,8 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         archive_bytes = archive_path.read_bytes()
         status, headers, downloaded = telecharger()
         assert status == 200 and downloaded == archive_bytes
+        assert apercu == archive_bytes
+        assert telecharger(action="apercu_zip", actor="operateur")[0] == 400
         assert headers["Content-Type"] == "application/zip"
         assert headers["Content-Disposition"] == 'attachment; filename="site.zip"'
         assert headers["Cache-Control"] == "no-store"

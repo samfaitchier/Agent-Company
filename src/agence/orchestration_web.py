@@ -320,6 +320,14 @@ def livrer_flux_web(flux, dossier, racine_autorisee, livraison_id, archive=False
 
 
 @_boundary
+def exporter_zip_controle(flux, dossier):
+    f, package = _validate(flux, dossier)
+    if f['etat'] != 'a_controler':
+        raise ContratInvalide('controle_indisponible')
+    return _zip(package['fichiers'])
+
+
+@_boundary
 def serialiser_flux_web(flux, dossier):
     f, _ = _validate(flux, dossier)
     return _dump(f)

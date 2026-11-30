@@ -31,7 +31,7 @@ _MAX_TOTAL_BYTES = 200 * 1024 * 1024
 _MAX_DEPTH = 16
 _KNOWN_CONFIG_KEYS = frozenset({'theme', 'placements', 'seo', 'contact'})
 _ACTIONS_INCIDENTS = frozenset({'charger_incidents_zip', 'signaler_incident_zip', 'resoudre_incident_zip'})
-_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer', 'telecharger'}) | _ACTIONS_INCIDENTS
+_ACTIONS = frozenset({'charger', 'preparer', 'decider', 'livrer', 'telecharger', 'apercu_zip'}) | _ACTIONS_INCIDENTS
 
 
 def _validate_config_value(value, depth=0):
@@ -189,6 +189,10 @@ class ServiceFluxPortail:
             if donnees != {}:
                 raise ContratInvalide('donnees_invalides')
             return self._client.telecharger(commande_id, version_dossier, version_flux)
+
+        if action == 'apercu_zip':
+            enveloppe(donnees, set())
+            return self._client.apercu_zip(commande_id, version_dossier, version_flux)
 
         if action == 'charger':
             if (not set(donnees) <= {'inclure_preparation', 'inclure_controle', 'inclure_suivi'}
@@ -411,8 +415,9 @@ class ApplicationFluxWeb:
                                          'verification_humaine_requise': True})
                 return respond(400, {'erreur': 'operation_refusee'})
             if type(result) is bytes:
+                nom = 'vitrine-a-controler.zip' if data['action'] == 'apercu_zip' else 'site.zip'
                 start_response('200 OK', [('Content-Type', 'application/zip'),
-                    ('Content-Disposition', 'attachment; filename="site.zip"'), ('Cache-Control', 'no-store'),
+                    ('Content-Disposition', f'attachment; filename="{nom}"'), ('Cache-Control', 'no-store'),
                     ('X-Content-Type-Options', 'nosniff'), ('Content-Length', str(len(result)))])
                 return [result]
             return self._response(start_response, 200, result, suivi=data['action'] in _ACTIONS_INCIDENTS)

@@ -30,7 +30,7 @@ from .incidents_zip import DepotIncidentsZip
 from .maintenance import _ajouter_incident, _resoudre_incident
 from .orchestration import _ouvrir
 from .orchestration_web import (serialiser_flux_web, charger_flux_web,
-    preparer_flux_web, valider_flux_web, livrer_flux_web)
+    preparer_flux_web, valider_flux_web, livrer_flux_web, exporter_zip_controle)
 from .suivi import DepotDossiers
 
 
@@ -375,6 +375,11 @@ class ClientFluxWebLocal:
         if flux['etat'] != 'livre_local':
             raise ContratInvalide('livraison_indisponible')
         return lire_archive_livraison_web(flux['livraison'], self._delivery)
+
+    @_boundary
+    def apercu_zip(self, commande_id, version_dossier, version_flux):
+        dossier, flux = self._current(commande_id, version_dossier, version_flux)
+        return exporter_zip_controle(flux, dossier)
 
     def _cle_incidents(self, commande_id, version_dossier, version_flux):
         if self._incidents is None:
