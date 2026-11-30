@@ -142,6 +142,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
 #champs-pages fieldset{display:grid;gap:.5rem;min-inline-size:0;margin:0 0 1rem}
 #champs-pages label{display:grid;gap:.25rem;min-width:0}
 #champs-pages .adresse-page{display:block;overflow-wrap:anywhere}
+#champs-pages .blocs-page,#champs-pages .bloc-page{display:grid;gap:.5rem;min-width:0}
+#champs-pages .bloc-page{border:1px solid #bbc5ce;padding:.5rem}
 #champs-pages legend{overflow-wrap:anywhere}
 #champs-plans label{display:grid;gap:.25rem;overflow-wrap:anywhere}
 :focus-visible{outline:3px solid #a34d00;outline-offset:3px}[hidden]{display:none!important}
@@ -492,8 +494,8 @@ function afficherSaisiePages(brief, pagesRefusees) {
     const groupe = ajouterTexte(champs, "fieldset", "");
     ajouterTexte(groupe, "legend", `Page ${id}`);
     const ancien = anciennes.get(id);
-    const champTexte = (nom, balise, maximum, valeur = "") => {
-      const label = ajouterTexte(groupe, "label", nom);
+    const champTexte = (zone, nom, balise, maximum, valeur = "") => {
+      const label = ajouterTexte(zone, "label", nom);
       const champ = ajouterTexte(label, balise, "");
       champ.required = true;
       champ.maxLength = maximum;
@@ -502,22 +504,62 @@ function afficherSaisiePages(brief, pagesRefusees) {
       return champ;
     };
     const baliseTitre = corriger ? "textarea" : "input";
-    const titre = champTexte("Titre de la page", baliseTitre, 200, ancien?.titre);
-    const blocs = (ancien?.blocs ?? [{}]).map((bloc, index) => {
-      const suffixe = corriger ? ` ${index + 1}` : "";
-      return {
-        titre:champTexte("Titre du bloc" + suffixe, baliseTitre, 200, bloc.titre),
-        texte:champTexte("Texte du bloc" + suffixe, "textarea", 10000, bloc.texte),
-      };
-    });
+    const titre = champTexte(groupe, "Titre de la page", baliseTitre, 200, ancien?.titre);
+    const liste = ajouterTexte(groupe, "div", "");
+    liste.className = "blocs-page";
+    const blocs = [];
     let inclureAdresse;
+    const ajouter = ajouterTexte(groupe, "button", "Ajouter un bloc");
+    ajouter.type = "button";
+    ajouter.setAttribute("aria-label", `Ajouter un bloc à la page ${id}`);
+    const mettreAJour = () => {
+      ajouter.disabled = blocs.length + Number(Boolean(inclureAdresse?.checked)) >= 16;
+      if (inclureAdresse) inclureAdresse.disabled = blocs.length >= 16;
+      blocs.forEach((bloc, index) => {
+        const numero = index + 1;
+        const suffixe = corriger || numero > 1 ? ` ${numero}` : "";
+        bloc.titre.parentElement.firstChild.textContent = "Titre du bloc" + suffixe;
+        bloc.texte.parentElement.firstChild.textContent = "Texte du bloc" + suffixe;
+        bloc.retirer.disabled = blocs.length === 1;
+        bloc.retirer.textContent = `Retirer le bloc ${numero}`;
+        bloc.retirer.setAttribute("aria-label", `${bloc.retirer.textContent} de la page ${id}`);
+      });
+    };
+    const ajouterBloc = (valeurs = {}) => {
+      const zone = ajouterTexte(liste, "div", "");
+      zone.className = "bloc-page";
+      const titre = champTexte(zone, "Titre du bloc", baliseTitre, 200, valeurs.titre);
+      const texte = champTexte(zone, "Texte du bloc", "textarea", 10000, valeurs.texte);
+      const retirer = ajouterTexte(zone, "button", "");
+      retirer.type = "button";
+      const bloc = {titre, texte, retirer};
+      blocs.push(bloc);
+      retirer.addEventListener("click", () => {
+        if (busy || blocs.length <= 1) return;
+        const index = blocs.indexOf(bloc);
+        blocs.splice(index, 1);
+        zone.remove();
+        mettreAJour();
+        blocs[Math.min(index, blocs.length - 1)].titre.focus();
+      });
+      return titre;
+    };
+    for (const bloc of ancien?.blocs ?? [{}]) ajouterBloc(bloc);
     if (!corriger && compteEquipe && current.adresse) {
       const label = ajouterTexte(groupe, "label", "");
       label.className = "adresse-page";
       inclureAdresse = ajouterTexte(label, "input", "");
       inclureAdresse.type = "checkbox";
       label.append(` Ajouter l’adresse publique validée sur cette page : ${current.adresse}`);
+      inclureAdresse.addEventListener("change", mettreAJour);
     }
+    ajouter.addEventListener("click", () => {
+      if (busy || ajouter.disabled) return;
+      const titre = ajouterBloc();
+      mettreAJour();
+      titre.focus();
+    });
+    mettreAJour();
     return {id, titre, blocs, inclureAdresse};
   });
   form.hidden = false;
