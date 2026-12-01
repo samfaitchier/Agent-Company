@@ -77,7 +77,8 @@ class ClientAgenceLocal:
             if dossier['commande_id'] != commande_id:
                 raise ContratInvalide('commande_differente')
         else:
-            enveloppe(donnees, _SCHEMAS[action])
+            optionnels = ('motif',) if action == 'valider_contenus' else ()
+            enveloppe(donnees, _SCHEMAS[action], optionnels)
             dossier = self._depot.charger(commande_id)
             if not lecture_courante and dossier['version'] != version:
                 raise ContratInvalide('version_obsolete')
@@ -93,8 +94,7 @@ class ClientAgenceLocal:
             elif action == 'soumettre_plans_factuels':
                 dossier = metier.soumettre_plans_factuels(dossier, donnees['dossier_sha256'], donnees['plans'])
             elif action == 'valider_contenus':
-                dossier = metier.valider_contenus(dossier, donnees['auteur'],
-                    donnees['pages_sha256'], donnees['acceptee'])
+                dossier = metier.valider_contenus(dossier, **donnees)
             elif action == 'produire_site':
                 dossier = metier.produire_site(dossier, donnees['theme'])
             elif action == 'autoriser_livraison_locale':

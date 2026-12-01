@@ -94,6 +94,11 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <section id="review" aria-labelledby="review-title" hidden>
 <h3 id="review-title"></h3><div id="review-content"></div>
 <form id="review-form">
+<div id="review-motif" class="champ-motif" hidden>
+<label for="motif-contenus">Motif du refus (facultatif, 1000 caractères max)</label>
+<textarea id="motif-contenus" maxlength="1000" aria-describedby="motif-aide"></textarea>
+<p id="motif-aide">Ce motif sera joint à l'accord de refus des contenus. Il ne figure pas dans le ZIP ni les modèles.</p>
+</div>
 <button id="review-yes" type="submit" value="oui">Valider</button>
 <button id="review-no" type="submit" value="non">Refuser</button>
 </form></section>
@@ -453,6 +458,10 @@ function afficherExamen(value) {
   const zone = $("review-content");
   $("review").hidden = true;
   zone.replaceChildren();
+  const motifZone = $("review-motif");
+  const motifChamp = $("motif-contenus");
+  motifZone.hidden = true;
+  motifChamp.value = "";
   const dossier = value.dossier;
   let sujet;
   if (value.etat === "faits_a_valider" && Array.isArray(dossier.registre?.faits)) {
@@ -474,6 +483,7 @@ function afficherExamen(value) {
         ajouterTexte(zone, "p", bloc.texte);
       }
     }
+    motifZone.hidden = false;
   } else return;
   if (!/^[0-9a-f]{64}$/.test(current.examen.sha)) { current.examen = null; return; }
   $("review-title").textContent = sujet === "faits" ? "Faits à examiner" : "Contenus à examiner";
@@ -481,7 +491,7 @@ function afficherExamen(value) {
   $("review-no").textContent = `Refuser les ${sujet}`;
   $("review").hidden = false;
 }
-function afficherSaisiePages(brief, pagesRefusees) {
+function afficherSaisiePages(brief, pagesRefusees, accordRefus) {
   const form = $("saisie-pages"), champs = $("champs-pages");
   form.hidden = true;
   champs.replaceChildren();
@@ -489,6 +499,12 @@ function afficherSaisiePages(brief, pagesRefusees) {
   const corriger = Array.isArray(pagesRefusees);
   $("saisie-pages-titre").textContent = corriger ? "Corriger les contenus refusés" : "Saisir les contenus des pages";
   $("saisie-pages-aide").hidden = !corriger;
+  if (corriger && accordRefus?.motif) {
+    const motifDiv = ajouterTexte(champs, "div", "");
+    motifDiv.className = "motif-refus";
+    ajouterTexte(motifDiv, "h4", "Motif du refus précédent");
+    ajouterTexte(motifDiv, "p", accordRefus.motif);
+  }
   const anciennes = new Map((pagesRefusees ?? []).map(page => [page.id, page]));
   current.pages = brief.pages.map(id => {
     const groupe = ajouterTexte(champs, "fieldset", "");
@@ -615,8 +631,10 @@ async function show(value, epoch) {
   afficherEtapeFlux();
   $("dossier").textContent = JSON.stringify(value.dossier, null, 2);
   afficherExamen(value);
+  const accordRefus = value.etat === "contenus_refuses" ? value.dossier.accords?.contenus : null;
   afficherSaisiePages(["faits_valides", "contenus_refuses"].includes(value.etat) ? current.brief : null,
-    value.etat === "contenus_refuses" ? value.dossier.pieces.pages : undefined);
+    value.etat === "contenus_refuses" ? value.dossier.pieces.pages : undefined,
+    accordRefus);
   afficherIncidents(value.dossier);
   afficherImportPlans(["faits_valides", "contenus_refuses"].includes(value.etat) ? current.brief : null);
   $("download").hidden = true;
@@ -841,6 +859,10 @@ $("review-form").addEventListener("submit", event => {
     if (!current?.examen || !["oui", "non"].includes(vote)) throw Error();
     const {action, cle, sha} = current.examen;
     const donnees = {[cle]:sha, acceptee:vote === "oui"};
+    if (vote === "non" && action === "valider_contenus") {
+      const motif = $("motif-contenus").value.trim();
+      if (motif) donnees.motif = motif;
+    }
     await show(await post("/api/executer", {action,commande_id:current.id,version_attendue:current.version,
       donnees}, epoch), epoch);
     if (epoch === generation) $("status").focus();

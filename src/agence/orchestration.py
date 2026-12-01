@@ -9,7 +9,7 @@ import hashlib
 import re
 from .briefs import analyser_commande
 from .faits import construire_registre
-from .contrats import ContratInvalide, empreinte, identifiant, enveloppe
+from .contrats import ContratInvalide, empreinte, identifiant, enveloppe, texte
 from .design import THEME_PAR_DEFAUT, controler_palette
 from .sites import generer_site
 from .qualite import controler_site
@@ -178,12 +178,23 @@ def _soumettre_pages(d, pages):
     return _fin(d, 'contenus_soumis', 'contenus_a_valider')
 
 
-def valider_contenus(dossier, auteur, pages_sha256, acceptee):
+_MOTIF_ABSENT = object()
+
+
+def valider_contenus(dossier, auteur, pages_sha256, acceptee, *, motif=_MOTIF_ABSENT):
     d = _ouvrir(dossier); _etat(d, 'contenus_a_valider')
     if type(acceptee) is not bool or pages_sha256 != empreinte(d['pieces']['pages']):
         raise ContratInvalide('accord_invalide')
-    d['accords']['contenus'] = {'empreinte': pages_sha256, 'auteur': identifiant(auteur), 'acceptee': acceptee,
-                               'portee': 'decision_humaine_explicitement_fournie'}
+    accord = {'empreinte': pages_sha256, 'auteur': identifiant(auteur), 'acceptee': acceptee,
+              'portee': 'decision_humaine_explicitement_fournie'}
+    if motif is not _MOTIF_ABSENT:
+        if acceptee:
+            raise ContratInvalide('motif_interdit')
+        motif = texte(motif, maximum=1000)
+        if '\x7f' in motif:
+            raise ContratInvalide('texte_invalide')
+        accord['motif'] = motif.strip()
+    d['accords']['contenus'] = accord
     return _fin(d, 'decision_contenus', 'contenus_valides' if acceptee else 'contenus_refuses', auteur)
 
 

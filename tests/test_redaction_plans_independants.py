@@ -192,13 +192,32 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path, cor
         if correction:
             initial = soumis
             empreinte_initiale = initial['pieces']['pages_sha256']
-            statut, enregistre = executer('valider_contenus', initial, {
-                'pages_sha256': empreinte_initiale, 'acceptee': False,
-            }, 'client-a')
+            motif = 'Contenu non adapté à la clientèle visée.' if correction == 'plans' else None
+            donnees_refus = {'pages_sha256': empreinte_initiale, 'acceptee': False}
+            if motif:
+                for invalide in (None, '', ' \t', 'début\x00fin', 'début\x7ffin', 'x' * 1001):
+                    assert executer('valider_contenus', initial, {
+                        **donnees_refus, 'motif': invalide,
+                    }, 'client-a')[0] == 400
+                assert executer('valider_contenus', initial, {
+                    **donnees_refus, 'acceptee': True, 'motif': motif,
+                }, 'client-a')[0] == 400
+                assert executer('charger', initial, {'motif': motif}, 'client-a')[0] == 400
+                assert dossiers.charger(commande_id) == initial
+                borne = valider_contenus(initial, 'client-a', empreinte_initiale, False, motif='x' * 1000)
+                assert borne['accords']['contenus']['motif'] == 'x' * 1000
+                donnees_refus['motif'] = f' {motif} '
+            statut, enregistre = executer('valider_contenus', initial, donnees_refus, 'client-a')
             assert statut == 200 and enregistre['etat'] == 'contenus_refuses'
             refuse = enregistre['dossier']
             assert refuse['accords']['contenus']['auteur'] == 'client-a'
             assert refuse['accords']['contenus']['acceptee'] is False
+            assert refuse['accords']['contenus']['empreinte'] == empreinte_initiale
+            assert refuse['version'] == initial['version'] + 1
+            if motif:
+                assert refuse['accords']['contenus']['motif'] == motif
+            else:
+                assert 'motif' not in refuse['accords']['contenus']
             assert refuse['pieces']['provenance_redaction'] == initial['pieces']['provenance_redaction']
             assert requete_redaction(refuse, acteur='client-a')[0] == 401
             assert requete_redaction(refuse, plans, 'client-a')[0] == 401
@@ -280,3 +299,5 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path, cor
             html = archive.read(identifiant + '.html').decode('utf-8')
             assert invitation in html
             assert all(autre not in html for autre in invitations.values() if autre != invitation)
+        if correction == 'plans':
+            assert all(motif.encode() not in archive.read(name) for name in archive.namelist())
