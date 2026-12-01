@@ -1,5 +1,6 @@
 """Frozen full-document simulator cases kept outside the development corpus."""
 import asyncio
+from copy import deepcopy
 import hashlib
 import json
 from io import BytesIO
@@ -101,7 +102,8 @@ def test_second_corpus_independant_preserve_les_garde_fous(groupe, variante):
         assert not controle.affirmations[-1].soutien_demontre
 
 
-def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
+@pytest.mark.parametrize('correction', [None, 'plans', 'manuelle'], ids=['nominal', 'plans-corriges', 'saisie-manuelle'])
+def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path, correction):
     groupe = {'nom': 'Le Fil des Saisons', 'type_commerce': 'atelier de tissage',
               'offre': 'Tissage manuel de bandes décoratives en lin pour des projets textiles'}
     invitations = {
@@ -139,19 +141,19 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
         auth = {role: portail.authentifier(role, secret) for role in ('operateur', 'client-a')}
         app = ApplicationPortail(portail, HOST)
 
-        def requete_redaction(dossier, plans_recus=None, acteur='operateur'):
+        def executer(action, dossier, donnees, acteur='operateur'):
             jetons = auth[acteur]
-            donnees = {'dossier_sha256': dossier['dossier_sha256']}
-            action = 'exporter_contexte_redaction'
-            if plans_recus is not None:
-                action = 'soumettre_plans_factuels'
-                donnees['plans'] = plans_recus
             statut, _, corps = request(app, '/api/executer', body=json.dumps({
                 'action': action, 'commande_id': commande_id,
-                'version_attendue': dossier['version'],
-                'donnees': donnees,
+                'version_attendue': dossier['version'], 'donnees': donnees,
             }).encode(), HTTP_AUTHORIZATION=f"Bearer {jetons['session']}", HTTP_X_CSRF_TOKEN=jetons['csrf'])
             return statut, json.loads(corps)
+
+        def requete_redaction(dossier, plans_recus=None, acteur='operateur'):
+            donnees = {'dossier_sha256': dossier['dossier_sha256']}
+            if plans_recus is None:
+                return executer('exporter_contexte_redaction', dossier, donnees, acteur)
+            return executer('soumettre_plans_factuels', dossier, {**donnees, 'plans': plans_recus}, acteur)
 
         assert requete_redaction(commande, plans)[0] == 400
         assert requete_redaction(commande)[0] == 400
@@ -181,24 +183,97 @@ def test_trois_brouillons_simules_exigent_les_accords_avant_le_zip(tmp_path):
         statut, enregistre = requete_redaction(faits_valides, list(reversed(plans)))
         assert statut == 200 and enregistre['etat'] == 'contenus_a_valider'
         soumis = enregistre['dossier']
-    pages = soumis['pieces']['pages']
-    assert [page['id'] for page in pages] == list(invitations)
-    assert soumis['pieces']['provenance_redaction']['dossier_source_sha256'] == faits_valides['dossier_sha256']
-    assert soumis['pieces']['provenance_redaction']['plans_sha256'] == {
-        item['page_id']: hashlib.sha256(item['plan'].encode()).hexdigest() for item in plans
-    }
-    seo = {page['id']: {'description': f"{groupe['nom']} — {page['titre']}"} for page in pages}
-    with pytest.raises(ContratInvalide):
-        sdk.preparer(commande_id, 3, THEME_PAR_DEFAUT, [], seo)
-    contenu_valide = valider_contenus(soumis, 'operateur', empreinte(pages), True)
-    dossiers.enregistrer(contenu_valide, 3)
-    prepare = sdk.preparer(commande_id, 4, THEME_PAR_DEFAUT, [], seo)
-    with pytest.raises(ContratInvalide):
-        sdk.livrer(commande_id, 4, 1, 'premature', archive=True)
+        assert [page['id'] for page in soumis['pieces']['pages']] == list(invitations)
+        provenance = soumis['pieces']['provenance_redaction']
+        assert provenance['dossier_source_sha256'] == faits_valides['dossier_sha256']
+        assert provenance['plans_sha256'] == {
+            item['page_id']: hashlib.sha256(item['plan'].encode()).hexdigest() for item in plans
+        }
+        if correction:
+            initial = soumis
+            empreinte_initiale = initial['pieces']['pages_sha256']
+            statut, enregistre = executer('valider_contenus', initial, {
+                'pages_sha256': empreinte_initiale, 'acceptee': False,
+            }, 'client-a')
+            assert statut == 200 and enregistre['etat'] == 'contenus_refuses'
+            refuse = enregistre['dossier']
+            assert refuse['accords']['contenus']['auteur'] == 'client-a'
+            assert refuse['accords']['contenus']['acceptee'] is False
+            assert refuse['pieces']['provenance_redaction'] == initial['pieces']['provenance_redaction']
+            assert requete_redaction(refuse, acteur='client-a')[0] == 401
+            assert requete_redaction(refuse, plans, 'client-a')[0] == 401
+
+            ancienne_version = {**refuse, 'version': initial['version']}
+            ancienne_empreinte = {**refuse, 'dossier_sha256': initial['dossier_sha256']}
+            for obsolete in (ancienne_version, ancienne_empreinte):
+                assert requete_redaction(obsolete)[0] == 400
+                assert requete_redaction(obsolete, plans)[0] == 400
+            statut, export = requete_redaction(refuse)
+            assert statut == 200
+            assert export == {
+                **contexte,
+                'version_dossier': refuse['version'],
+                'dossier_sha256': refuse['dossier_sha256'],
+            }
+            assert requete_redaction(refuse, list(reversed(plans)))[0] == 400
+            assert dossiers.charger(commande_id) == refuse
+
+            # Reuse two verified texts but change which page receives each text.
+            accueil = invitations['accueil']
+            offres = invitations['offres']
+            invitations['accueil'], invitations['offres'] = offres, accueil
+            if correction == 'plans':
+                modifies = [
+                    {**plans[1], 'page_id': 'accueil'},
+                    {**plans[0], 'page_id': 'offres'},
+                    plans[2],
+                ]
+                statut, enregistre = requete_redaction(refuse, modifies)
+            else:
+                pages = deepcopy(refuse['pieces']['pages'])
+                for page, ancien, nouveau in zip(pages[:2], (accueil, offres), (offres, accueil), strict=True):
+                    for bloc in page['blocs']:
+                        bloc['texte'] = bloc['texte'].replace(ancien, nouveau)
+                statut, enregistre = executer('soumettre_contenus', refuse, {'pages': pages})
+            assert statut == 200 and enregistre['etat'] == 'contenus_a_valider'
+            soumis = enregistre['dossier']
+            assert soumis['accords'] == {cle: accord for cle, accord in refuse['accords'].items() if cle != 'contenus'}
+            assert soumis['registre'] == refuse['registre']
+            assert soumis['predecesseur_sha256'] == refuse['dossier_sha256']
+            assert soumis['evenements'][:-1] == refuse['evenements']
+            assert soumis['version'] == refuse['version'] + 1
+            assert dossiers.charger(commande_id, refuse['version']) == refuse
+            if correction == 'plans':
+                provenance = soumis['pieces']['provenance_redaction']
+                assert provenance['dossier_source_sha256'] == refuse['dossier_sha256']
+                assert provenance['plans_sha256'] == {
+                    item['page_id']: hashlib.sha256(item['plan'].encode()).hexdigest() for item in modifies
+                }
+            else:
+                assert 'provenance_redaction' not in soumis['pieces']
+            assert executer('valider_contenus', soumis, {
+                'pages_sha256': empreinte_initiale, 'acceptee': True,
+            }, 'client-a')[0] == 400
+            assert dossiers.charger(commande_id) == soumis
+
+        pages = soumis['pieces']['pages']
+        seo = {page['id']: {'description': f"{groupe['nom']} — {page['titre']}"} for page in pages}
+        with pytest.raises(ContratInvalide, match='source_non_validee'):
+            sdk.preparer(commande_id, soumis['version'], THEME_PAR_DEFAUT, [], seo)
+        statut, valide = executer('valider_contenus', soumis, {
+            'pages_sha256': soumis['pieces']['pages_sha256'], 'acceptee': True,
+        }, 'client-a')
+        assert statut == 200 and valide['etat'] == 'contenus_valides'
+        assert valide['dossier']['accords']['contenus']['auteur'] == 'client-a'
+
+    version = valide['version']
+    prepare = sdk.preparer(commande_id, version, THEME_PAR_DEFAUT, [], seo)
+    with pytest.raises(ContratInvalide, match='transition_interdite'):
+        sdk.livrer(commande_id, version, 1, 'premature', archive=True)
     assert not list((tmp_path / 'livraisons').iterdir())
-    sdk.decider(commande_id, 4, 1, 'operateur', prepare['paquet_sha256'], True, True)
-    sdk.livrer(commande_id, 4, 2, 'final', archive=True)
-    raw = sdk.telecharger(commande_id, 4, 3)
+    sdk.decider(commande_id, version, 1, 'operateur', prepare['paquet_sha256'], True, True)
+    sdk.livrer(commande_id, version, 2, 'final', archive=True)
+    raw = sdk.telecharger(commande_id, version, 3)
     assert raw == (tmp_path / 'livraisons' / 'final' / 'site.zip').read_bytes()
     with ZipFile(BytesIO(raw)) as archive:
         for identifiant, invitation in invitations.items():

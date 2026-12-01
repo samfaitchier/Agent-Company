@@ -138,16 +138,29 @@ def soumettre_contenus(dossier, pages):
 
 
 def soumettre_plans_factuels(dossier, dossier_sha256, plans):
-    d = _ouvrir(dossier); _etat(d, 'faits_valides')
+    d = _ouvrir(dossier); _etat(d, 'faits_valides', 'contenus_refuses')
     if d['dossier_sha256'] != dossier_sha256:
         raise ContratInvalide('dossier_obsolete')
+    if d['etat'] == 'faits_valides':
+        pages, preuves = assembler_plans_factuels(d['brief'], plans)
+        d['pieces']['provenance_redaction'] = {**preuves, 'dossier_source_sha256': dossier_sha256}
+        return _soumettre_pages(d, pages)
+    # contenus_refuses: recover from rejected factual plans, like soumettre_contenus.
+    _accord(d['accords'].get('contenus'), d['pieces']['pages_sha256'], False)
+    precedentes = {page['id']: page for page in d['pieces']['pages']}
+    # The rejected proposal and decision remain in the predecessor snapshot.
+    del d['accords']['contenus']
+    d['pieces'].pop('provenance_redaction', None)
     pages, preuves = assembler_plans_factuels(d['brief'], plans)
     d['pieces']['provenance_redaction'] = {**preuves, 'dossier_source_sha256': dossier_sha256}
-    return _soumettre_pages(d, pages)
+    corrige = _soumettre_pages(d, pages)
+    if {page['id']: page for page in corrige['pieces']['pages']} == precedentes:
+        raise ContratInvalide('contenus_inchanges')
+    return corrige
 
 
 def exporter_contexte_redaction(dossier, dossier_sha256):
-    d = _ouvrir(dossier); _etat(d, 'faits_valides')
+    d = _ouvrir(dossier); _etat(d, 'faits_valides', 'contenus_refuses')
     if d['dossier_sha256'] != dossier_sha256:
         raise ContratInvalide('dossier_obsolete')
     registre = registre_redaction(d['brief'])

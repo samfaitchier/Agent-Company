@@ -618,7 +618,7 @@ async function show(value, epoch) {
   afficherSaisiePages(["faits_valides", "contenus_refuses"].includes(value.etat) ? current.brief : null,
     value.etat === "contenus_refuses" ? value.dossier.pieces.pages : undefined);
   afficherIncidents(value.dossier);
-  afficherImportPlans(value.etat === "faits_valides" ? current.brief : null);
+  afficherImportPlans(["faits_valides", "contenus_refuses"].includes(value.etat) ? current.brief : null);
   $("download").hidden = true;
   $("prepare-site").hidden = true;
   afficherControleFinal();
