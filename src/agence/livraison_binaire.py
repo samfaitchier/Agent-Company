@@ -1,7 +1,8 @@
 """Confined local binary deliveries, never publication.
 
 Existing trusted root and single writer required. lstat guards do not defeat a
-hostile concurrent directory replacement. Partial files survive I/O failures.
+hostile concurrent directory replacement. An approved flux stages writes in a
+private directory bound to its receipt, then publishes the directory locally.
 """
 from copy import deepcopy
 import hashlib
@@ -99,7 +100,75 @@ def _json(raw):
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
 
 
-def livrer_paquet_web(paquet, racine_autorisee, livraison_id, archive=False):
+def _write_new(path, raw):
+    _inspect(path.parent)
+    with path.open('xb') as stream:
+        if stream.write(raw) != len(raw):
+            raise OSError('short_write')
+
+
+def _write_tree(output, files, missing=None):
+    for name in sorted(files if missing is None else missing):
+        path = output / name
+        parent = output
+        for part in name.split('/')[:-1]:
+            _inspect(parent)
+            parent = parent / part
+            try:
+                parent.lstat()
+            except FileNotFoundError:
+                parent.mkdir(exist_ok=False)
+        _write_new(path, files[name])
+
+
+def _complete_staging(stage, files):
+    directories = {path.as_posix() for name in files for path in Path(name).parents
+                   if path != Path('.')}
+    current, current_dirs = _inventory(stage)
+    if not current <= files.keys() or not current_dirs <= directories:
+        raise ContratInvalide('collision_livraison')
+    partial = {}
+    for name in current:
+        path = stage / name
+        raw = files[name]
+        # A partial belongs to this private attempt only if it is an exact
+        # prefix of the expected bytes and is not shared with a different path.
+        info = path.lstat()
+        if info.st_nlink != 1 or info.st_size > len(raw):
+            raise ContratInvalide('collision_livraison')
+        saved = _regular(path, len(raw))
+        if not raw.startswith(saved):
+            raise ContratInvalide('collision_livraison')
+        if len(saved) != len(raw):
+            partial[name] = raw[len(saved):]
+    for name, remaining in partial.items():
+        with (stage / name).open('ab') as stream:
+            if stream.write(remaining) != len(remaining):
+                raise OSError('short_write')
+    _write_tree(stage, files, files.keys() - current)
+
+
+def _stage_delivery(root, output, files, receipt):
+    scope = f'.p2-livraison-{output.name}-'
+    stage = root / (scope + empreinte(receipt))
+    related = [p.name for p in root.iterdir()
+               if p.name.casefold().startswith(scope)
+               and re.fullmatch('[0-9a-f]{64}', p.name.casefold()[len(scope):])]
+    if related and related != [stage.name]:
+        raise ContratInvalide('collision_livraison')
+    if os.name == 'nt':
+        # The reserved directory is longer than a user-supplied delivery ID.
+        # Keep the canonical receipt path unchanged.
+        stage = Path('\\\\?\\' + str(stage))
+    if not related:
+        stage.mkdir(exist_ok=False)
+    _complete_staging(stage, files)
+    if any(path.name.casefold() == output.name.casefold() for path in root.iterdir()):
+        raise ContratInvalide('collision_livraison')
+    stage.rename(output)
+
+
+def livrer_paquet_web(paquet, racine_autorisee, livraison_id, archive=False, *, origine_flux_sha256=None):
     try:
         if type(archive) is not bool:
             raise ContratInvalide('archive_invalide')
@@ -111,40 +180,44 @@ def livrer_paquet_web(paquet, racine_autorisee, livraison_id, archive=False):
         inventory = deepcopy(paquet['manifeste'])
         _validate(files, inventory, archive)
         root = _root(racine_autorisee)
-        if any(path.name.casefold() == livraison_id.casefold() for path in root.iterdir()):
-            raise ContratInvalide('collision_livraison')
         output = root / livraison_id
-        output.mkdir(exist_ok=False)
-        for name, raw in sorted(files.items()):
-            parent = output
-            for part in name.split('/')[:-1]:
-                _inspect(parent)
-                parent = parent / part
-                try:
-                    parent.lstat()
-                except FileNotFoundError:
-                    parent.mkdir(exist_ok=False)
-                _inspect(parent)
-            _inspect(parent)
-            with (output / name).open('xb') as stream:
-                if stream.write(raw) != len(raw):
-                    raise OSError('short_write')
         base = {'livraison_id': livraison_id, 'repertoire': str(output),
                 'fichiers': inventory, 'publication_effectuee': False}
+        if origine_flux_sha256 is not None:
+            if type(origine_flux_sha256) is not str or not re.fullmatch('[0-9a-f]{64}', origine_flux_sha256):
+                raise ContratInvalide('empreinte_invalide')
+            base['origine_flux_sha256'] = origine_flux_sha256
         manifest = json.dumps(base, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False).encode('utf8')
-        _inspect(output)
-        with (output / 'manifeste.json').open('xb') as stream:
-            if stream.write(manifest) != len(manifest):
-                raise OSError('short_write')
-        ar = None
-        if archive:
-            raw = _zip(files)
-            _inspect(output)
-            with (output / 'site.zip').open('xb') as stream:
-                if stream.write(raw) != len(raw):
-                    raise OSError('short_write')
-            ar = {'chemin': str(output / 'site.zip'), 'sha256': hashlib.sha256(raw).hexdigest(), 'taille': len(raw)}
+        raw = _zip(files) if archive else None
+        ar = None if raw is None else {
+            'chemin': str(output / 'site.zip'), 'sha256': hashlib.sha256(raw).hexdigest(), 'taille': len(raw)}
         receipt = {'livraison': base, 'archive': ar, 'manifeste_sha256': hashlib.sha256(manifest).hexdigest()}
+        matches = [path.name for path in root.iterdir() if path.name.casefold() == livraison_id.casefold()]
+        if matches:
+            if matches != [livraison_id] or origine_flux_sha256 is None:
+                raise ContratInvalide('collision_livraison')
+            # Recover only verified payloads bound to this exact approved flux.
+            # Derive the expected receipt from trusted inputs, never from that output.
+            try:
+                _inspect(output)
+                if raw is not None and not os.path.lexists(output / 'site.zip'):
+                    verifier_livraison_web({**receipt, 'archive': None}, root)
+                    _write_new(output / 'site.zip', raw)
+                verifier_livraison_web(receipt, root)
+            except ContratInvalide:
+                raise ContratInvalide('collision_livraison') from None
+            return receipt
+        if origine_flux_sha256 is not None:
+            staged = {**files, 'manifeste.json': manifest}
+            if raw is not None:
+                staged['site.zip'] = raw
+            _stage_delivery(root, output, staged, receipt)
+        else:
+            output.mkdir(exist_ok=False)
+            _write_tree(output, files)
+            _write_new(output / 'manifeste.json', manifest)
+            if raw is not None:
+                _write_new(output / 'site.zip', raw)
         verifier_livraison_web(receipt, root)
         return receipt
     except ContratInvalide:
@@ -170,7 +243,11 @@ def _verifier_livraison_web(receipt, racine_autorisee):
     try:
         enveloppe(receipt, {'livraison', 'archive', 'manifeste_sha256'})
         base, ar = receipt['livraison'], receipt['archive']
-        enveloppe(base, {'livraison_id', 'repertoire', 'fichiers', 'publication_effectuee'})
+        enveloppe(base, {'livraison_id', 'repertoire', 'fichiers', 'publication_effectuee'},
+                  {'origine_flux_sha256'})
+        if 'origine_flux_sha256' in base and (type(base['origine_flux_sha256']) is not str
+                or not re.fullmatch('[0-9a-f]{64}', base['origine_flux_sha256'])):
+            raise ContratInvalide('empreinte_invalide')
         livraison_id = identifiant(base['livraison_id'])
         root = _root(racine_autorisee)
         output = root / livraison_id

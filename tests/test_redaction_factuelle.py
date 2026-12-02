@@ -84,6 +84,168 @@ def test_registre_immuable_et_copies_detachees():
     assert r.sha256() == avant
 
 
+def plan_offres_enrichi():
+    brief = replace(cafe_des_artisans(), details_offres=(
+        ("La carte des cafés de spécialité distingue les profils fruités des profils chocolatés.",),
+        ("Les pâtisseries artisanales comprennent des tartes aux pommes et des biscuits au citron.",),
+    ))
+    r = RegistreFaits.depuis_brief(brief)
+    formulations = {
+        "aNom": ("Café des Artisans.", ("nom",)),
+        "aType": ("Le Café des Artisans est un café de quartier.", ("nom", "type_commerce")),
+        "aCafe": (brief.details_offres[0][0], ("offre_0", "detail_offre_0_0")),
+        "aTartes": (brief.details_offres[1][0], ("offre_1", "detail_offre_1_0")),
+        "aAction": ("Découvrez le Café des Artisans.", ("nom",)),
+    }
+    return r, {
+        "brief_sha256": brief.empreinte(),
+        "affirmations": [
+            {"id": identifiant, "texte": texte, "nature": "fait",
+             "references": [r.reference(ref) for ref in refs]}
+            for identifiant, (texte, refs) in formulations.items()
+        ],
+        "composition": {"titre": ["aNom"], "accroche": ["aType"],
+                        "presentation": ["aCafe", "aTartes"], "appel_action": ["aAction"]},
+    }
+
+
+def test_offres_enrichies_lient_les_details_aux_offres_et_aux_empreintes():
+    r, p = plan_offres_enrichi()
+    scope = {ref["id"] for item in p["affirmations"] for ref in item["references"]}
+    controle = verifier_plan(r, brut(p), page_site=True, faits_page=scope)
+    assert controle.controles_conformes, controle.codes
+    assert controle.segments_corps[-2:] == tuple(
+        (r.trouver(f"detail_offre_{i}_0").valeur, (f"offre_{i}", f"detail_offre_{i}_0"))
+        for i in range(2))
+    assert r.brief.empreinte() != cafe_des_artisans().empreinte()
+    references = [r.reference("offre_1"), r.reference("detail_offre_0_0")]
+    decision = verifier_affirmation(r, r.trouver("detail_offre_0_0").valeur, "fait", references)
+    assert decision.codes == ("reference_non_pertinente",)
+
+
+def test_accueil_enrichi_exige_les_details_cibles_et_limite_leur_perimetre():
+    brief = replace(cafe_des_artisans(), details_accueil=(
+        "Un comptoir permet de découvrir les différents profils proposés à la dégustation.",
+        "Des fiches descriptives donnent les principales caractéristiques de chaque profil.",
+    ))
+    r = RegistreFaits.depuis_brief(brief)
+    formulations = {
+        "aNom": ("Café des Artisans.", ("nom",)),
+        "aType": ("Café des Artisans : café de quartier.", ("nom", "type_commerce")),
+        "aComptoir": (brief.details_accueil[0], ("detail_accueil_0",)),
+        "aFiches": (brief.details_accueil[1], ("detail_accueil_1",)),
+        "aAction": ("Découvrez le Café des Artisans.", ("nom",)),
+    }
+    p = {
+        "brief_sha256": brief.empreinte(),
+        "affirmations": [
+            {"id": identifiant, "texte": texte, "nature": "fait",
+             "references": [r.reference(ref) for ref in refs]}
+            for identifiant, (texte, refs) in formulations.items()
+        ],
+        "composition": {"titre": ["aNom"], "accroche": ["aType"],
+                        "presentation": ["aComptoir", "aFiches"], "appel_action": ["aAction"]},
+    }
+    scope = {"nom", "type_commerce", "detail_accueil_0", "detail_accueil_1"}
+    controle = verifier_plan(r, brut(p), page_site=True, faits_page=scope)
+    assert controle.controles_conformes, controle.codes
+    assert not verifier_plan(r, brut(p), page_site=True, faits_page=scope - {"detail_accueil_1"}).controles_conformes
+    p["affirmations"] = [a for a in p["affirmations"] if a["id"] != "aFiches"]
+    p["composition"]["presentation"].remove("aFiches")
+    controle = verifier_plan(r, brut(p), page_site=True, faits_page=scope)
+    assert not controle.controles_conformes
+    assert "detail_accueil_absent_du_corps:detail_accueil_1" in controle.codes
+    assert "details_accueil" not in cafe_des_artisans().donnees()["faits_connus"]
+    assert brief.empreinte() != cafe_des_artisans().empreinte()
+
+
+def test_negation_exacte_et_attestee_ne_masque_aucune_autre_barriere():
+    initial, p = plan_offres_enrichi()
+    texte = "La carte comprend une sélection sans caféine et un profil aux arômes fruités."
+    brief = replace(initial.brief, details_offres=((texte,), initial.brief.details_offres[1]))
+    r = RegistreFaits.depuis_brief(brief)
+    p["brief_sha256"] = brief.empreinte()
+    for affirmation in p["affirmations"]:
+        affirmation["references"] = [r.reference(ref["id"]) for ref in affirmation["references"]]
+        if affirmation["id"] == "aCafe":
+            affirmation["texte"] = texte
+    assert verifier_plan(r, brut(p), page_site=True).controles_conformes
+
+    refs = [r.reference("offre_0"), r.reference("detail_offre_0_0")]
+    assert not verifier_affirmation(r, texte, "fait", refs[1:]).soutien_demontre
+    assert not verifier_affirmation(r, texte, "fait", refs + [r.reference("nom")]).soutien_demontre
+    assert not verifier_affirmation(r, texte, "fait", [refs[0], refs[1] | {"sha256": "0"*64}]).soutien_demontre
+    assert not verifier_affirmation(r, texte.replace("fruités", "floraux"), "fait", refs).soutien_demontre
+    contradictoire = "La carte ne propose pas de cafés de spécialité."
+    contradictoire_brief = replace(brief, details_offres=((contradictoire,), brief.details_offres[1]))
+    rc = RegistreFaits.depuis_brief(contradictoire_brief)
+    decision = verifier_affirmation(rc, contradictoire, "fait",
+                                    [rc.reference("offre_0"), rc.reference("detail_offre_0_0")])
+    assert "contradiction_factuelle" in decision.codes
+
+
+def test_detail_approuve_admet_seulement_la_variante_typographique_apostrophe():
+    détail = "L’équipe présente les techniques de tournage et d’émaillage."
+    brief = replace(cafe_des_artisans(), details_accueil=(détail,))
+    r = RegistreFaits.depuis_brief(brief)
+    refs = [r.reference("detail_accueil_0")]
+    variante = "L'équipe présente les techniques de tournage et d'émaillage."
+    assert verifier_affirmation(r, variante, "fait", refs).soutien_demontre
+    assert not verifier_affirmation(r, variante.replace("tournage", "modelage"), "fait", refs).soutien_demontre
+    assert not verifier_affirmation(r, variante, "fait", [r.reference("nom")]).soutien_demontre
+    assert not verifier_affirmation(r, variante, "fait", [refs[0] | {"sha256": "0"*64}]).soutien_demontre
+
+    négation = "L’atelier présente des techniques sans démontage."
+    registre_negation = RegistreFaits.depuis_brief(replace(brief, details_accueil=(négation,)))
+    decision = verifier_affirmation(registre_negation, négation.replace("’", "'"), "fait",
+                                    [registre_negation.reference("detail_accueil_0")])
+    assert "negation_non_autorisee" in decision.codes
+
+
+def test_page_enrichie_refuse_details_manquants_repetitions_et_tautologie():
+    r, p = plan_offres_enrichi()
+    p["affirmations"] = [p["affirmations"][i] for i in (0, 1, 2, 4)]
+    p["composition"]["presentation"] = ["aCafe", "aCafe"]
+    scope = {"nom", "type_commerce", "offre_0", "offre_1", "detail_offre_0_0", "detail_offre_1_0"}
+    controle = verifier_plan(r, brut(p), page_site=True, faits_page=scope)
+    assert not controle.controles_conformes
+    assert {"segment_repete", "detail_offre_absent_du_corps:detail_offre_1_0"} <= set(controle.codes)
+    decision = verifier_affirmation(r, "Des cafés de spécialité figurent dans l'offre.", "fait",
+                                   [r.reference("offre_0")])
+    assert not decision.soutien_demontre
+
+
+def test_page_enrichie_refuse_une_invitation_generique_meme_referencee():
+    r, p = plan_offres_enrichi()
+    accroche = next(item for item in p["affirmations"] if item["id"] == "aType")
+    accroche.update(texte="Prenez le temps de découvrir ce café de quartier.",
+                    references=[r.reference("type_commerce")])
+    controle = verifier_plan(r, brut(p), page_site=True)
+    assert not controle.controles_conformes
+    assert "invitation_generique_dans_corps" in controle.codes
+
+
+def test_agent_enrichi_transmet_seulement_une_offre_et_ses_details():
+    r, p = plan_offres_enrichi()
+    p["affirmations"] = [p["affirmations"][i] for i in (0, 1, 2, 4)]
+    p["composition"]["presentation"] = ["aCafe"]
+    scope = ("nom", "type_commerce", "offre_0", "detail_offre_0_0")
+
+    class Capture:
+        async def completer(self, requete, annulation=None):
+            contexte = json.loads(requete.messages[0]["content"])
+            assert {fait["id"] for fait in contexte["registre"]["faits"]} == set(scope)
+            assert contexte["offre_par_detail"] == {"detail_offre_0_0": "offre_0"}
+            assert all(r.trouver("detail_offre_1_0").valeur.lower() != forme
+                       for forme in contexte["exemples_relations_reconnues"])
+            assert "dans le corps" in contexte["consignes"].lower()
+            return ReponseLLM(brut(p), (), [], "fictif", "modele-test", "end_turn")
+
+    resultat = AgentRedacteurFactuel("redacteur", Capture(), r, page_site=True,
+                                    faits_page=scope).executer(mission())
+    assert resultat.controles_conformes, resultat.tentatives[0].controle.codes
+
+
 @pytest.mark.parametrize("champ,valeur", [("valeur", "préparés sur place"), ("provenance", "modele"),
                                            ("statut_verification", "certifie"), ("source_sha256", "0"*64),
                                            ("id", "adresse")])
@@ -325,6 +487,26 @@ def test_selection_orchestrateur_historique():
     assert result.controles_conformes and result.mission_id
 
 
+def test_redacteur_factuel_transmet_objectif_editorial_de_la_mission():
+    requetes = []
+
+    class Capture:
+        async def completer(self, requete, annulation=None):
+            requetes.append(requete)
+            return ReponseLLM(brut(), (), [], "fictif", "modele-test", "end_turn")
+
+    redacteur = AgentRedacteurFactuel("redacteur", Capture(), registre())
+    objectifs = ["Mettre les pâtisseries en avant.", "Présenter les cafés avant les pâtisseries."]
+    for objectif in objectifs:
+        demande = replace(mission(), objectif=objectif)
+        assert redacteur.executer(demande).controles_conformes
+
+    donnees = [json.loads(requete.messages[0]["content"]) for requete in requetes]
+    assert [message.pop("objectif_editorial") for message in donnees] == objectifs
+    assert donnees[0] == donnees[1]
+    assert requetes[0].systeme == requetes[1].systeme
+
+
 @pytest.mark.parametrize("http", [400, 401, 429, 500, 503])
 def test_erreur_http_arret_sans_brouillon_fabrique(http, caplog):
     async def scenario():
@@ -362,6 +544,53 @@ def test_arrets_bornes(mode):
         if mode == "annulation": assert fake.calls == 0
         assert not result.publication_autorisee and result.revue_humaine_requise
     asyncio.run(scenario())
+
+
+def test_redaction_de_page_limite_le_registre_transmis_et_refuse_un_fait_hors_page():
+    class Capture:
+        def __init__(self):
+            self.messages = []
+
+        async def completer(self, requete, annulation=None):
+            self.messages.append(requete.messages)
+            return ReponseLLM(brut(), (), [], "fictif", "modele-test", "end_turn")
+
+    connecteur = Capture()
+    faits = ("nom", "type_commerce", "ambiance")
+    redacteur = AgentRedacteurFactuel("redacteur", connecteur, registre(),
+                                    page_site=True, faits_page=faits, max_corrections=1)
+    resultat = redacteur.executer(mission())
+    assert len(connecteur.messages) == 2
+    for messages in connecteur.messages:
+        assert len(messages) == 1
+        contexte = json.loads(messages[0]["content"])
+        assert {fait["id"] for fait in contexte["registre"]["faits"]} == set(faits)
+        assert contexte["registre"]["brief_sha256"] == registre().brief.empreinte()
+        assert not any("cafés de spécialité" in forme for forme in contexte["exemples_relations_reconnues"])
+        assert "offre_0" not in messages[0]["content"]
+    assert not resultat.controles_conformes
+    assert resultat.tentatives[0].texte_recu == brut()
+    assert "fait_hors_page:offre_0" in resultat.tentatives[0].controle.codes
+    with pytest.raises(ValueError, match="Faits de page invalides"):
+        AgentRedacteurFactuel("redacteur", connecteur, registre(), page_site=True, faits_page=("inconnu",))
+
+
+def test_delai_etendu_borne_au_proxy_reel_explicitement_autorise():
+    configuration = ConfigurationMessages(
+        "http://127.0.0.1:8082/", "modele-test", JETON_TEST,
+        timeout=85, autoriser_proxy_reel=True,
+    )
+    client = ClientAnthropicMessages(configuration)
+    redacteur = AgentRedacteurFactuel("redacteur", client, registre(), duree_max=90)
+    assert redacteur.duree_max == 90
+    with pytest.raises(ValueError, match="Duree invalide"):
+        AgentRedacteurFactuel("redacteur", client, registre(), duree_max=90.01)
+    with pytest.raises(ErreurConnecteur, match="limite_configuration"):
+        replace(configuration, timeout=90.01)
+    with pytest.raises(ErreurConnecteur, match="limite_configuration"):
+        replace(configuration, base_url="http://127.0.0.1:8083")
+    with pytest.raises(ErreurConnecteur, match="endpoint_interdit"):
+        replace(configuration, autoriser_proxy_reel=False)
 
 
 @pytest.mark.parametrize("options", [{"max_corrections": 2}, {"max_corrections": True}, {"duree_max": float("nan")}, {"duree_max": 31}])

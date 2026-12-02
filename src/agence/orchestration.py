@@ -127,14 +127,44 @@ def soumettre_contenus(dossier, pages):
     if d['etat'] == 'faits_valides':
         return _soumettre_pages(d, pages)
     _accord(d['accords'].get('contenus'), d['pieces']['pages_sha256'], False)
-    precedentes = {page['id']: page for page in d['pieces']['pages']}
+    precedentes = d['pieces']['pages']
     # The rejected proposal and decision remain in the predecessor snapshot.
     del d['accords']['contenus']
     d['pieces'].pop('provenance_redaction', None)
     corrige = _soumettre_pages(d, pages)
-    if {page['id']: page for page in corrige['pieces']['pages']} == precedentes:
+    if _contenus_identiques(precedentes, corrige['pieces']['pages']):
         raise ContratInvalide('contenus_inchanges')
     return corrige
+
+
+def _texte_page(page):
+    vue = deepcopy(page)
+    action = vue.pop('appel_action', None)
+    if action is not None:
+        vue['blocs'][-1]['texte'] += '\n' + action['texte']
+    return vue
+
+
+def _contenus_identiques(precedentes, proposees):
+    nouvelles = {page['id']: page for page in proposees}
+    for ancienne in precedentes:
+        nouvelle = nouvelles[ancienne['id']]
+        if ancienne == nouvelle:
+            continue
+        if 'appel_action' in ancienne and 'appel_action' in nouvelle:
+            # The destination label is a rendering change, not a resubmission.
+            gauche, droite = deepcopy(ancienne), deepcopy(nouvelle)
+            gauche['appel_action'].pop('afficher_destination', None)
+            droite['appel_action'].pop('afficher_destination', None)
+            if gauche != droite:
+                return False
+            continue
+        # Compare with the old text shape only when moving between formats.
+        if ('appel_action' in ancienne) == ('appel_action' in nouvelle):
+            return False
+        if _texte_page(ancienne) != _texte_page(nouvelle):
+            return False
+    return True
 
 
 def soumettre_plans_factuels(dossier, dossier_sha256, plans):
@@ -147,14 +177,15 @@ def soumettre_plans_factuels(dossier, dossier_sha256, plans):
         return _soumettre_pages(d, pages)
     # contenus_refuses: recover from rejected factual plans, like soumettre_contenus.
     _accord(d['accords'].get('contenus'), d['pieces']['pages_sha256'], False)
-    precedentes = {page['id']: page for page in d['pieces']['pages']}
+    precedentes = d['pieces']['pages']
+    empreintes_precedentes = d['pieces'].get('provenance_redaction', {}).get('plans_sha256')
     # The rejected proposal and decision remain in the predecessor snapshot.
     del d['accords']['contenus']
     d['pieces'].pop('provenance_redaction', None)
     pages, preuves = assembler_plans_factuels(d['brief'], plans)
     d['pieces']['provenance_redaction'] = {**preuves, 'dossier_source_sha256': dossier_sha256}
     corrige = _soumettre_pages(d, pages)
-    if {page['id']: page for page in corrige['pieces']['pages']} == precedentes:
+    if preuves['plans_sha256'] == empreintes_precedentes or _contenus_identiques(precedentes, corrige['pieces']['pages']):
         raise ContratInvalide('contenus_inchanges')
     return corrige
 

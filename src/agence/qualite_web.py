@@ -269,6 +269,11 @@ def controler_paquet_final(paquet, contact=None):
         for tag, attrs in page.nodes:
             for key in ['href', 'src']:
                 if key in attrs:
+                    if (tag == 'a' and key == 'href' and attrs.get('class') == 'appel-action'
+                            and type(attrs[key]) is str and attrs[key].startswith('mailto:')):
+                        from .sites import courriel_contact_valide
+                        refs_ok &= courriel_contact_valide(attrs[key].removeprefix('mailto:'))
+                        continue
                     target = _target(attrs[key], name, files, pages)
                     refs_ok &= target is not None
                     if tag == 'link': refs_ok &= attrs.get('rel') == 'stylesheet' and target == 'assets/style.css'

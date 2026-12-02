@@ -293,22 +293,14 @@ class ServiceFluxPortail:
             identifiant(livraison_id)
             if type(archive) is not bool:
                 raise ContratInvalide('archive_invalide')
-            dossier, flux = self._client._current(commande_id, version_dossier, version_flux)
-            if flux['version'] != version_flux:
-                raise ContratInvalide('version_obsolete')
-            try:
-                updated = self._client.livrer(commande_id, version_dossier, version_flux,
-                                              livraison_id, archive=archive)
-                resultat = self._metadata(commande_id, dossier['version'], updated['version'], updated['etat'],
+            updated = self._client.livrer(commande_id, version_dossier, version_flux,
+                                          livraison_id, archive=archive)
+            resultat = self._metadata(commande_id, version_dossier, updated['version'], updated['etat'],
                                       updated['flux_sha256'], updated['paquet_sha256'], len(updated['paquet_manifeste']),
                                       archive=updated['livraison']['archive'] is not None)
-                if self._client._incidents is not None and resultat.get('archive_disponible'):
-                    resultat['suivi_zip_disponible'] = True
-                return resultat
-            except ContratInvalide as exc:
-                if exc.args == ('livraison_effectuee_persistance_refusee',):
-                    raise
-                raise
+            if self._client._incidents is not None and resultat.get('archive_disponible'):
+                resultat['suivi_zip_disponible'] = True
+            return resultat
 
     def _owner_only(self):
         if threading.get_ident() != self._owner:

@@ -1,5 +1,6 @@
 """Offline acceptance T01-T17 plus malformed transport and budget regressions."""
 import asyncio
+from dataclasses import FrozenInstanceError
 import json
 import logging
 import time
@@ -9,7 +10,7 @@ import pytest
 from src.agent_llm import AgentLLM, EvaluateurTexte, OrchestrateurTexte, OUTIL_ADDITION
 from src.agents import AgentSimule, ResultatMission
 from src.connecteur_llm import (ClientAnthropicMessages, ConfigurationMessages,
-                               ErreurConnecteur, RequeteLLM)
+                               ErreurConnecteur, ReponseLLM, RequeteLLM, UsageLLM)
 from src.contrats import Mission
 from tests.proxy_simule import JETON_TEST, TEXTE_TEST, appel, faux_proxy, message
 
@@ -56,7 +57,33 @@ def test_t02_texte_multibloc_et_t03_reponse_accentuee():
             assert r.texte == "Café Démo."
             assert r.identifiant == "msg_simule_001" and r.modele_rapporte == "modele-simule"
             assert r.appels == () and r.arret == "end_turn"
+            assert r.usage == UsageLLM(input_tokens=4, output_tokens=8)
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("usage", "attendu"), [
+    ({"input_tokens": 23, "output_tokens": 7, "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 11, "cout": "non atteste"}, UsageLLM(23, 7, 0, 11)),
+    ({"input_tokens": True, "output_tokens": -1, "cache_creation_input_tokens": 2.5,
+      "cache_read_input_tokens": 0}, UsageLLM(cache_read_input_tokens=0)),
+    ({"input_tokens": "12", "output_tokens": False, "cache_creation_input_tokens": -1}, None),
+    (["input_tokens", 4], None),
+    (None, None),
+])
+def test_usage_optionnel_filtre_sans_modifier_reponse(usage, attendu):
+    connecteur = ClientAnthropicMessages(ConfigurationMessages(
+        "http://127.0.0.1:50001", "modele-simule", JETON_TEST))
+    payload = message() | {"usage": usage}
+    resultat = connecteur._decoder(json.dumps(payload).encode("utf-8"))
+    assert resultat.texte == TEXTE_TEST
+    assert resultat.usage == attendu
+    if resultat.usage is not None:
+        with pytest.raises(FrozenInstanceError):
+            resultat.usage.input_tokens = 1
+
+
+def test_reponse_llm_construction_historique():
+    assert ReponseLLM("texte", (), [], "id", "modele", "end_turn").usage is None
 
 
 @pytest.mark.parametrize("jeton", ["", "ligne\r\ninjectee", "clé\u0100", "test:override", None])

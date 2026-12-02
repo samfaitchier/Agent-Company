@@ -9,8 +9,8 @@ There is no global lock, filesystem transaction, rollback, publication or servic
 
 Delivery and snapshot persistence are separate. A completed delivery followed by
 failed persistence raises a fixed diagnostic carrying an independent receipt.
-The caller MUST suspend delivery and reconcile retained evidence before any
-retry, including after restart; this SDK instance also blocks subsequent delivery.
+The same approved delivery can finish its staged files and staged v3 snapshot
+on replay. Conflicting output requires reconciliation before further delivery.
 No account/authentication data is serialized. Portal/transport integration remains
 separate work, and this module does not imply completion of the whole agency.
 """
@@ -25,12 +25,12 @@ import threading
 
 from .contrats import ContratInvalide, enveloppe, empreinte, identifiant
 from .livraison import _inspect
-from .livraison_binaire import lire_archive_livraison_web
+from .livraison_binaire import lire_archive_livraison_web, verifier_livraison_web
 from .incidents_zip import DepotIncidentsZip
 from .maintenance import _ajouter_incident, _resoudre_incident
 from .orchestration import _ouvrir
 from .orchestration_web import (serialiser_flux_web, charger_flux_web,
-    preparer_flux_web, valider_flux_web, livrer_flux_web, exporter_zip_controle)
+    preparer_flux_web, valider_flux_web, livrer_flux_web, _livrer_flux_web, exporter_zip_controle)
 from .suivi import DepotDossiers
 
 
@@ -38,6 +38,7 @@ _MAX_FLUX = 224 * 1024 * 1024
 _MAX_SNAPSHOT = _MAX_FLUX + 4096
 _WRAPPER_KEYS = {'version_flux', 'predecesseur_sha256', 'flux_sha256',
                  'flux', 'enregistrement_sha256'}
+_PREPARATION_V3 = re.compile(r'\.flux-3-([0-9a-f]{64})-((?:[0-9a-f]{2}){20,32})-([0-9a-f]{64})\.tmp')
 _IMMUTABLE_FIELDS = ('commande_id', 'dossier_version', 'dossier_sha256',
     'configuration', 'configuration_sha256', 'paquet_manifeste', 'paquet_sha256')
 
@@ -108,6 +109,10 @@ def _same(left, right):
     return _dump(left) == _dump(right)
 
 
+def _demande_livraison_sha256(flux, livraison_id, archive):
+    return empreinte([flux['flux_sha256'], livraison_id, archive])
+
+
 def _source(dossier):
     source = _ouvrir(dossier)
     identifiant(source['commande_id'])
@@ -127,15 +132,17 @@ def _bounded_entries(folder, maximum):
     return sorted(entries, key=lambda entry: entry.name)
 
 
-def _kind(path, directory):
+def _kind(path, directory, *, accept_empty=False):
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
         raise ContratInvalide('lien_interdit')
     if directory:
         if not stat.S_ISDIR(info.st_mode):
             raise ContratInvalide('repertoire_invalide')
-    elif not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= _MAX_SNAPSHOT:
-        raise ContratInvalide('snapshot_invalide')
+    else:
+        minimum = 0 if accept_empty else 1
+        if not stat.S_ISREG(info.st_mode) or not minimum <= info.st_size <= _MAX_SNAPSHOT:
+            raise ContratInvalide('snapshot_invalide')
     return info
 
 
@@ -189,7 +196,14 @@ class DepotFluxWeb:
                 _kind(branch, True)
                 _sha(branch.name)
                 versions = {}
+                preparation = None
                 for snapshot in _bounded_entries(branch, 3):
+                    if _PREPARATION_V3.fullmatch(snapshot.name):
+                        info = _kind(snapshot, False, accept_empty=True)
+                        if preparation is not None or info.st_nlink != 1:
+                            raise ContratInvalide('snapshot_incoherent')
+                        preparation = snapshot
+                        continue
                     _kind(snapshot, False)
                     match = re.fullmatch(r'flux-([123])\.json', snapshot.name)
                     if match is None:
@@ -198,14 +212,16 @@ class DepotFluxWeb:
                     if number in versions:
                         raise ContratInvalide('snapshot_duplique')
                     versions[number] = snapshot
+                if preparation is not None and set(versions) != {1, 2}:
+                    raise ContratInvalide('historique_incomplet')
                 branches[branch.name] = versions
             tree[command.name] = branches
         return tree
 
-    def _read(self, path):
+    def _read(self, path, *, accept_empty=False):
         self._guard_root()
         _inspect(path.parent)
-        info = _kind(path, False)
+        info = _kind(path, False, accept_empty=accept_empty)
         with path.open('rb') as stream:
             raw = stream.read(_MAX_SNAPSHOT + 1)
         if len(raw) != info.st_size or len(raw) > _MAX_SNAPSHOT:
@@ -246,6 +262,49 @@ class DepotFluxWeb:
             records.append(wrapper)
             previous = wrapper
         return records
+
+    def _preparation_livraison(self, branch):
+        self._guard_root()
+        _inspect(branch)
+        return next((path for path in _bounded_entries(branch, 3)
+                     if _PREPARATION_V3.fullmatch(path.name)), None)
+
+    def _horodatage_reprise(self, source, demande_sha256):
+        branch = self._stockage / source['commande_id'] / source['dossier_sha256']
+        stage = self._preparation_livraison(branch)
+        if stage is None:
+            return None
+        demande, horodatage, _ = _PREPARATION_V3.fullmatch(stage.name).groups()
+        if demande != demande_sha256:
+            raise ContratInvalide('rapprochement_livraison_requis')
+        return bytes.fromhex(horodatage).decode('ascii')
+
+    def _publier_livraison(self, target, raw, wrapper, predecessor):
+        flux = wrapper['flux']
+        receipt = flux['livraison']
+        demande = _demande_livraison_sha256(predecessor, receipt['livraison']['livraison_id'],
+                                            receipt['archive'] is not None)
+        horodatage = flux['evenements'][-1]['timestamp'].encode('ascii').hex()
+        stage = target.with_name(f'.flux-3-{demande}-{horodatage}-{wrapper["enregistrement_sha256"]}.tmp')
+        existing = self._preparation_livraison(target.parent)
+        if existing is not None:
+            if existing != stage:
+                raise ContratInvalide('snapshot_incoherent')
+            partial = self._read(stage, accept_empty=True)
+            if not raw.startswith(partial):
+                raise ContratInvalide('snapshot_incoherent')
+            remaining = raw[len(partial):]
+            if remaining:
+                with stage.open('ab') as stream:
+                    if stream.write(remaining) != len(remaining):
+                        raise OSError('short_write')
+        else:
+            with stage.open('xb') as stream:
+                if stream.write(raw) != len(raw):
+                    raise OSError('short_write')
+        if self._read(stage) != raw or os.path.lexists(target):
+            raise ContratInvalide('verification_ecriture_refusee')
+        stage.rename(target)
 
     @_boundary
     def enregistrer(self, flux, dossier, version_attendue):
@@ -288,9 +347,12 @@ class DepotFluxWeb:
             branch.mkdir(exist_ok=False)
         _inspect(branch)
         target = branch / ('flux-' + str(incoming['version']) + '.json')
-        with target.open('xb') as stream:
-            if stream.write(raw) != len(raw):
-                raise OSError('short_write')
+        if incoming['version'] == 3:
+            self._publier_livraison(target, raw, wrapper, records[-1]['flux'])
+        else:
+            with target.open('xb') as stream:
+                if stream.write(raw) != len(raw):
+                    raise OSError('short_write')
         # Failed reread or verification retains every output, including partials.
         if self._read(target) != raw:
             raise ContratInvalide('verification_ecriture_refusee')
@@ -328,7 +390,7 @@ class ClientFluxWebLocal:
         depot_flux._owner_only()
         self._sources, self._flux = depot_dossiers, depot_flux
         self._raw_delivery, self._delivery = _root(racine_livraisons)
-        self._delivery_blocked = False
+        self._delivery_pending = None
         self._incidents = None
         if racine_incidents is not None:
             _, incidents = _root(racine_incidents)
@@ -425,24 +487,46 @@ class ClientFluxWebLocal:
     @_boundary
     def livrer(self, commande_id, version_dossier, version_flux, livraison_id, archive=False):
         self._owner_only()
-        if self._delivery_blocked:
-            raise ContratInvalide('rapprochement_livraison_requis')
         if type(archive) is not bool:
             raise ContratInvalide('archive_invalide')
         identifiant(livraison_id)
-        dossier, flux = self._current(commande_id, version_dossier, version_flux)
+        _positive(version_flux)
+        if version_flux > 3:
+            raise ContratInvalide('version_invalide')
+        dossier = self._fresh(commande_id, version_dossier)
+        request = (commande_id, version_dossier, version_flux, livraison_id, archive)
+        if self._delivery_pending is not None and request != self._delivery_pending:
+            raise ContratInvalide('rapprochement_livraison_requis')
+        flux = self._flux.charger(dossier)
+        if version_flux == 2 and flux['etat'] == 'livre_local':
+            receipt = flux['livraison']
+            if (receipt['livraison']['livraison_id'] != livraison_id
+                    or (receipt['archive'] is not None) != archive):
+                raise ContratInvalide('version_obsolete')
+            verifier_livraison_web(receipt, self._delivery)
+            self._delivery_pending = None
+            return deepcopy(flux)
+        if flux['version'] != version_flux:
+            raise ContratInvalide('version_obsolete')
         if flux['etat'] != 'pret_a_livrer':
             raise ContratInvalide('transition_interdite')
         self._guard_delivery()
         # The accepted transition performs physical delivery AND receipt verification.
-        updated = livrer_flux_web(flux, dossier, self._delivery, livraison_id, archive=archive)
+        demande = _demande_livraison_sha256(flux, livraison_id, archive)
+        horodatage = self._flux._horodatage_reprise(dossier, demande)
+        if horodatage is None:
+            updated = livrer_flux_web(flux, dossier, self._delivery, livraison_id, archive=archive)
+        else:
+            updated = _livrer_flux_web(flux, dossier, self._delivery, livraison_id, archive,
+                                       horodatage=horodatage)
         try:
             saved = self._flux.enregistrer(updated, dossier, version_flux)
             if not _same(saved, updated):
                 raise ContratInvalide('snapshot_incoherent')
+            self._delivery_pending = None
             return deepcopy(saved)
         except Exception as cause:
-            self._delivery_blocked = True
+            self._delivery_pending = request
             error = ContratInvalide('livraison_effectuee_persistance_refusee')
             error.livraison = deepcopy(updated['livraison'])
             # The trusted caller can inspect the original failure; nothing is logged

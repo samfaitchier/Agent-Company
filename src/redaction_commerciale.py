@@ -18,6 +18,9 @@ LOG = logging.getLogger("wac.redaction")
 CRITERE_REDACTION = "redaction_commerciale:v1"
 CHAMPS = ("titre", "accroche", "presentation", "appel_action")
 LIMITES = ((5, 90), (20, 220), (160, 1000), (12, 140))
+LIMITES_PAGE_SITE = ((5, 90), (15, 220), (65, 1000), (12, 140))
+MOTS_PAGE_SITE = (30, 180)
+MOTS_REDAC = (60, 180)
 MOTIFS = {
     "adresse": r"\b(?:rue|avenue|boulevard|impasse|adresse|situe\w*|localise\w*|arrondissement|code postal)\b|\bplace (?:de|du|des|saint|sainte)\b",
     "horaires": r"\b(?:horaires?|ouvert\w*|ferm[ee]\w*|heures?|matin\w*|soir\w*|week.end|quotidien\w*|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b|\btous les jours\b",
@@ -87,7 +90,7 @@ class ControleRedaction:
 
 
 class ControleurRedaction:
-    def verifier(self, brief: BriefClient, texte: str) -> ControleRedaction:
+    def verifier(self, brief: BriefClient, texte: str, *, page_site=False) -> ControleRedaction:
         if not isinstance(texte, str) or not texte.strip():
             return ControleRedaction(False, ("texte_vide",))
         if len(texte) > 20000:
@@ -113,7 +116,8 @@ class ControleurRedaction:
             return ControleRedaction(False, ("schema",), adaptations_format=adaptations)
         document = BrouillonCommercial(**data)
         codes = []
-        for key, (minimum, maximum) in zip(CHAMPS, LIMITES):
+        limites = LIMITES_PAGE_SITE if page_site else LIMITES
+        for key, (minimum, maximum) in zip(CHAMPS, limites):
             if not minimum <= len(data[key].strip()) <= maximum:
                 codes.append("longueur:" + key)
             if any(unicodedata.category(c).startswith("C") for c in data[key]):
@@ -121,7 +125,8 @@ class ControleurRedaction:
         texte_joint = document.texte()
         normalise = _normaliser(texte_joint)
         mots = re.findall(r"\b\w+(?:['’\-]\w+)*\b", texte_joint)
-        if not 60 <= len(mots) <= 180:
+        min_mots, max_mots = MOTS_PAGE_SITE if page_site else MOTS_REDAC
+        if not min_mots <= len(mots) <= max_mots:
             codes.append("nombre_mots")
         faits = {"nom": brief.nom, "type_commerce": brief.type_commerce, "ambiance": brief.ambiance}
         faits.update({"offre_" + str(i): value for i, value in enumerate(brief.offres)})
@@ -129,7 +134,7 @@ class ControleurRedaction:
         for key, value in faits.items():
             if re.search(r"(?<!\w)" + re.escape(_normaliser(value)) + r"(?!\w)", normalise):
                 verifies.append(key)
-            else:
+            elif not page_site:
                 codes.append("fait_manquant:" + key)
         for key, motif in MOTIFS.items():
             if re.search(motif, normalise):

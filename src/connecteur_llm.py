@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 
 LOG = logging.getLogger("wac.connector")
+DELAI_LOCAL_MAX = 30
+DELAI_PROXY_REEL_MAX = 90
 
 
 class ErreurConnecteur(Exception):
@@ -35,6 +37,12 @@ class ConfigurationMessages:
     retries: int = 0
     retry_delay: float = 0.05
     autoriser_proxy_reel: bool = False
+
+    @property
+    def delai_max_autorise(self):
+        if self.autoriser_proxy_reel is True and urlsplit(self.base_url).port == 8082:
+            return DELAI_PROXY_REEL_MAX
+        return DELAI_LOCAL_MAX
 
     def __post_init__(self):
         try:
@@ -58,7 +66,7 @@ class ConfigurationMessages:
         if (not isinstance(self.modele, str) or not self.modele.strip()
                 or len(self.modele) > 256 or any(ord(c) < 32 for c in self.modele)):
             raise ErreurConnecteur("modele_configuration")
-        for value, low, high in [(self.timeout, 0.01, 30), (self.retry_delay, 0, 1)]:
+        for value, low, high in [(self.timeout, 0.01, self.delai_max_autorise), (self.retry_delay, 0, 1)]:
             if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
                 raise ErreurConnecteur("limite_configuration")
         if (type(self.retries) is not int or not 0 <= self.retries <= 2
@@ -82,6 +90,16 @@ class AppelOutil:
 
 
 @dataclass(frozen=True)
+class UsageLLM:
+    """Token counts reported by the provider, with None for unavailable fields."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
+
+
+@dataclass(frozen=True)
 class ReponseLLM:
     texte: str
     appels: tuple[AppelOutil, ...]
@@ -89,6 +107,18 @@ class ReponseLLM:
     identifiant: str
     modele_rapporte: str
     arret: str
+    usage: UsageLLM | None = None
+
+
+def _usage_llm(raw):
+    if not isinstance(raw, dict):
+        return None
+    counts = {}
+    for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+        value = raw.get(key)
+        if type(value) is int and value >= 0:
+            counts[key] = value
+    return UsageLLM(**counts) if counts else None
 
 
 class ConnecteurLLM(Protocol):
@@ -293,4 +323,5 @@ class ClientAnthropicMessages:
         text = "".join(texts)
         if not text.strip() and not calls:
             raise ErreurConnecteur("texte_absent")
-        return ReponseLLM(text, tuple(calls), data["content"], data["id"], data["model"], data["stop_reason"])
+        return ReponseLLM(text, tuple(calls), data["content"], data["id"], data["model"],
+                          data["stop_reason"], usage=_usage_llm(data.get("usage")))

@@ -26,7 +26,8 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="objectif">Objectif</label><textarea id="objectif" maxlength="2000" required></textarea>
 <label for="pages">Pages : identifiants séparés par des virgules, 1 à 8</label><input id="pages" maxlength="400" required>
 <label for="brief-mode">Saisie des faits</label><select id="brief-mode">
-<option value="simple">Déclaration simple</option><option value="avance">Faits et sources en JSON</option></select>
+<option value="simple">Déclaration simple</option><option value="avance">Faits et sources en JSON</option>
+<option value="enrichi">Déclaration enrichie guidée</option></select>
 <div id="brief-simple" class="champs-brief"><label for="offre">Offre principale</label>
 <textarea id="offre" maxlength="2000" aria-describedby="offre-aide" required></textarea>
 <p id="offre-aide">Décrivez une offre que le commerce propose. Votre déclaration sera soumise à validation.</p>
@@ -35,6 +36,32 @@ HTML_PORTAIL = '''<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <label for="adresse">Adresse publique du commerce (facultatif)</label>
 <input id="adresse" maxlength="250" aria-describedby="adresse-aide">
 <p id="adresse-aide">Indiquez uniquement une adresse destinée à figurer sur la vitrine. Elle sera soumise à validation.</p></div>
+<div id="brief-enrichi" class="champs-brief" hidden>
+<p>Déclarez les informations destinées à la vitrine. Elles seront soumises à validation.</p>
+<p id="enrichi-detail-aide">Pour chaque détail, saisissez une phrase de 15 à 150 caractères terminée par un signe de ponctuation.</p>
+<div id="enrichi-offres" class="champs-brief"></div>
+<details><summary>Offres supplémentaires</summary><div id="enrichi-offres-supplementaires" class="champs-brief"></div></details>
+<template id="enrichi-modele-offre"><fieldset>
+<legend></legend><label>Intitulé <input maxlength="150"></label>
+<label>Détail 1 (facultatif) <input maxlength="150" aria-describedby="enrichi-detail-aide"></label>
+<label>Détail 2 (facultatif) <input maxlength="150" aria-describedby="enrichi-detail-aide"></label>
+<label>Détail 3 (facultatif) <input maxlength="150" aria-describedby="enrichi-detail-aide"></label>
+</fieldset></template>
+<fieldset><legend>Présentation pour l’accueil</legend>
+<label for="enrichi-accueil-1">Fait d’accueil 1 (facultatif)</label>
+<input id="enrichi-accueil-1" maxlength="150" aria-describedby="enrichi-detail-aide">
+<label for="enrichi-accueil-2">Fait d’accueil 2 (facultatif)</label>
+<input id="enrichi-accueil-2" maxlength="150" aria-describedby="enrichi-detail-aide">
+<label for="enrichi-accueil-3">Fait d’accueil 3 (facultatif)</label>
+<input id="enrichi-accueil-3" maxlength="150" aria-describedby="enrichi-detail-aide">
+</fieldset>
+<label for="enrichi-ambiance">Ambiance</label><input id="enrichi-ambiance" maxlength="150" required>
+<label for="enrichi-courriel">Courriel public (facultatif)</label>
+<input id="enrichi-courriel" type="email" maxlength="254" aria-describedby="enrichi-courriel-aide">
+<p id="enrichi-courriel-aide">Indiquez uniquement une adresse que vous autorisez à afficher sur la vitrine.</p>
+<label for="enrichi-profil">Mise en page</label><select id="enrichi-profil">
+<option value="">Par défaut</option><option value="grille">Grille</option><option value="editoriale">Éditoriale</option></select>
+</div>
 <div id="brief-avance" class="champs-brief" hidden>
 <label for="faits">Faits déclarés : tableau JSON, 32 maximum</label><textarea id="faits" maxlength="32768" required disabled></textarea>
 <label for="sources">Sources déclarées : tableau JSON, 32 maximum</label><textarea id="sources" maxlength="32768" required disabled></textarea>
@@ -136,6 +163,7 @@ CSS_PORTAIL = '''*{box-sizing:border-box}body{margin:1rem auto;max-width:56rem;p
 font:1rem/1.6 system-ui,sans-serif;color:#18202a;background:#fafbfc}form,section{margin:1.5rem 0}
 form{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;border:1px solid #bbc5ce;padding:1rem;border-radius:.5rem}
 .champs-brief{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem}.champs-brief p{margin:0}
+#brief-enrichi fieldset,#brief-enrichi fieldset label{display:grid;gap:.5rem;min-inline-size:0}
 input,textarea,select,button{font:inherit;max-width:100%;padding:.65rem}textarea{min-height:6rem}
 button{background:#173e67;color:white;border:0;border-radius:.25rem;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#edf1f5;padding:1rem}
@@ -206,6 +234,7 @@ function clear() {
   $("commandes-etat").textContent = "";
   $("commandes-liste").replaceChildren();
   $("workspace").hidden = true; $("login").hidden = false;
+  $("enrichi-profil").value = "";
   $("brief-mode").value = "simple"; modeBrief();
   status("Session locale fermée.");
 }
@@ -222,19 +251,96 @@ function editor(id, array) {
   return value;
 }
 function modeBrief() {
-  if (!globalThis.crypto?.subtle) {
-    $("brief-mode").options[0].disabled = true;
-    $("brief-mode").value = "avance";
+  const choix = $("brief-mode");
+  const cryptoDisponible = Boolean(globalThis.crypto?.subtle);
+  for (const option of choix.options) option.disabled = !cryptoDisponible && option.value !== "avance";
+  if (!cryptoDisponible) choix.value = "avance";
+  for (const mode of ["simple", "enrichi", "avance"]) {
+    const zone = $("brief-" + mode);
+    zone.hidden = choix.value !== mode;
+    for (const element of zone.querySelectorAll("input, textarea, select")) {
+      element.disabled = zone.hidden;
+      if (zone.hidden) element.setCustomValidity("");
+    }
   }
-  const avance = $("brief-mode").value === "avance";
-  $("brief-simple").hidden = avance;
-  for (const id of ["offre", "ambiance", "adresse"]) $(id).disabled = avance;
-  $("brief-avance").hidden = !avance;
-  for (const id of ["faits", "sources", "exigences"]) $(id).disabled = !avance;
 }
-async function declaration() {
+const numerosOffres = [1, 2, 3, 4, 5];
+const numerosDetails = [1, 2, 3];
+function preparerOffresEnrichies() {
+  for (const numero of numerosOffres) {
+    const bloc = $("enrichi-modele-offre").content.cloneNode(true);
+    bloc.querySelector("legend").textContent = numero === 1 ? "Offre principale" : `Offre ${numero} (facultative)`;
+    const [intitule, ...details] = bloc.querySelectorAll("input");
+    intitule.id = `enrichi-offre-${numero}`;
+    intitule.required = numero === 1;
+    for (const indice of numerosDetails) details[indice - 1].id = `enrichi-detail-${numero}-${indice}`;
+    $(numero <= 2 ? "enrichi-offres" : "enrichi-offres-supplementaires").append(bloc);
+  }
+}
+function faitsEnrichis() {
+  const faits = [];
+  function ajouter(id, cle, valeur) {
+    if (valeur) faits.push({id, cle, valeur, source_id:"declaration-" + id});
+  }
+  const normaliser = valeur => valeur.toLowerCase().replace(/[.!?]+$/, "").trim().replace(/\s+/g, " ");
+  const titres = new Set();
+  const details = [];
+  function refuser(champ, message) {
+    const panneau = champ.closest("details");
+    if (panneau) panneau.open = true;
+    champ.setCustomValidity(message);
+    champ.reportValidity();
+    return null;
+  }
+  for (const champ of $("brief-enrichi").querySelectorAll("input")) champ.setCustomValidity("");
+  for (const numero of numerosOffres) {
+    const champ = $(`enrichi-offre-${numero}`);
+    const intitule = champ.value.trim();
+    const id = `offre-${numero}`;
+    const champsDetails = numerosDetails.map(indice => $(`enrichi-detail-${numero}-${indice}`));
+    if (!intitule) {
+      if (numero === 1 || champsDetails.some(detail => detail.value.trim())) {
+        return refuser(champ, "Indiquez l’intitulé de cette offre.");
+      }
+      continue;
+    }
+    if (titres.has(normaliser(intitule))) return refuser(champ, "Donnez un intitulé différent à chaque offre.");
+    titres.add(normaliser(intitule));
+    ajouter(id, "offre", intitule);
+    champsDetails.forEach((detail, indice) => details.push([detail, `${id}-detail-${indice + 1}`, `detail_offre:${id}`]));
+  }
+  for (const indice of numerosDetails) details.push([$(`enrichi-accueil-${indice}`), `accueil-detail-${indice}`, "detail_accueil"]);
+  const dejaVus = new Set(titres);
+  for (const [champ, id, cle] of details) {
+    const valeur = champ.value.trim();
+    if (!valeur) continue;
+    if (valeur.length < 15 || valeur.length > 150 || !/[.!?]$/.test(valeur)) {
+      return refuser(champ, "Saisissez une phrase de 15 à 150 caractères terminée par un point, un point d’exclamation ou un point d’interrogation.");
+    }
+    if (dejaVus.has(normaliser(valeur))) return refuser(champ, "Saisissez un détail distinct des autres faits et intitulés.");
+    dejaVus.add(normaliser(valeur));
+    ajouter(id, cle, valeur);
+  }
+  const ambiance = $("enrichi-ambiance");
+  if (!ambiance.value.trim()) return refuser(ambiance, "Décrivez l’ambiance du commerce.");
+  ajouter("ambiance", "ambiance", ambiance.value.trim());
+  const champCourriel = $("enrichi-courriel");
+  const courriel = champCourriel.value.trim();
+  if (courriel && !/^[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(courriel)) {
+    return refuser(champCourriel, "Saisissez une adresse publique valide, avec le domaine complet.");
+  }
+  ajouter("courriel-contact", "courriel_contact", courriel);
+  return faits;
+}
+async function declaration(faitsGuides) {
   if ($("brief-mode").value === "avance") {
     return {faits:editor("faits",true), sources:editor("sources",true), exigences:editor("exigences",true)};
+  }
+  if ($("brief-mode").value === "enrichi") {
+    const profil = $("enrichi-profil").value;
+    if (profil && !["grille", "editoriale"].includes(profil)) throw Error();
+    const sources = await Promise.all(faitsGuides.map(fait => sourceDeclaration(fait.source_id, fait.valeur)));
+    return {faits:faitsGuides, sources, exigences:profil ? ["mise-en-page:" + profil] : []};
   }
   const offre = $("offre").value.trim();
   const ambiance = $("ambiance").value.trim();
@@ -319,6 +425,17 @@ async function post(path, payload, epoch, auth = true) {
   const text = await response.text();
   if (epoch !== generation || text.length > 4194304) throw Error();
   return JSON.parse(text);
+}
+async function livrerAvecReprise(payload, epoch) {
+  for (const delai of [1000, 3000]) {
+    try {
+      return await post("/api/flux", payload, epoch);
+    } catch (error) {
+      if (!(error instanceof TypeError) || epoch !== generation) throw error;
+      await new Promise(resolve => setTimeout(resolve, delai));
+    }
+  }
+  return post("/api/flux", payload, epoch);
 }
 function ajouterTexte(conteneur, balise, texte) {
   const element = document.createElement(balise);
@@ -476,11 +593,19 @@ function afficherExamen(value) {
   } else if (value.etat === "contenus_a_valider" && Array.isArray(dossier.pieces?.pages)) {
     sujet = "contenus";
     current.examen = {action:"valider_contenus", cle:"pages_sha256", sha:dossier.pieces.pages_sha256};
+    const titres = new Map(dossier.pieces.pages.map(page => [page.id, page.titre]));
     for (const page of dossier.pieces.pages) {
       ajouterTexte(zone, "h4", page.titre);
       for (const bloc of page.blocs) {
         ajouterTexte(zone, "h5", bloc.titre);
         ajouterTexte(zone, "p", bloc.texte);
+      }
+      if (page.appel_action) {
+        ajouterTexte(zone, "h5", "Appel à l’action");
+        ajouterTexte(zone, "p", page.appel_action.texte);
+        const {cible, courriel} = page.appel_action;
+        const destination = courriel ?? `${titres.get(cible) ?? cible} (${cible})`;
+        ajouterTexte(zone, "p", `Destination : ${destination}`);
       }
     }
     motifZone.hidden = false;
@@ -561,6 +686,13 @@ function afficherSaisiePages(brief, pagesRefusees, accordRefus) {
       return titre;
     };
     for (const bloc of ancien?.blocs ?? [{}]) ajouterBloc(bloc);
+    let appelAction;
+    if (ancien?.appel_action) {
+      const {texte, cible} = ancien.appel_action;
+      const champ = champTexte(groupe, "Appel à l’action", "input", 140, texte);
+      ajouterTexte(groupe, "p", `Destination : page ${cible}`);
+      appelAction = {...ancien.appel_action, champ};
+    }
     if (!corriger && compteEquipe && current.adresse) {
       const label = ajouterTexte(groupe, "label", "");
       label.className = "adresse-page";
@@ -576,7 +708,7 @@ function afficherSaisiePages(brief, pagesRefusees, accordRefus) {
       titre.focus();
     });
     mettreAJour();
-    return {id, titre, blocs, inclureAdresse};
+    return {id, titre, blocs, inclureAdresse, appelAction};
   });
   form.hidden = false;
 }
@@ -701,6 +833,12 @@ $("logout").addEventListener("click", () => {
 });
 $("brief-mode").addEventListener("change", modeBrief);
 $("offre").addEventListener("input", () => $("offre").setCustomValidity(""));
+preparerOffresEnrichies();
+$("brief-enrichi").addEventListener("input", event => {
+  if (event.target instanceof HTMLInputElement) {
+    for (const champ of $("brief-enrichi").querySelectorAll("input")) champ.setCustomValidity("");
+  }
+});
 modeBrief();
 $("brief").addEventListener("submit", event => {
   event.preventDefault();
@@ -709,12 +847,14 @@ $("brief").addEventListener("submit", event => {
     $("offre").reportValidity();
     return;
   }
+  const faitsGuides = $("brief-mode").value === "enrichi" ? faitsEnrichis() : undefined;
+  if (faitsGuides === null) return;
   return run(async epoch => {
     const id = identifier($("new-id").value);
     const pages = $("pages").value.split(",").map(value => identifier(value.trim()));
     if (pages.length < 1 || pages.length > 8 || new Set(pages).size !== pages.length) throw Error();
     const commande = {commande_id:id,commerce:{nom:$("nom").value,secteur:$("secteur").value},
-      objectif:$("objectif").value,pages, ...await declaration()};
+      objectif:$("objectif").value,pages, ...await declaration(faitsGuides)};
     await show(await post("/api/executer", {action:"ouvrir",commande_id:id,version_attendue:0,donnees:commande}, epoch), epoch);
     if (epoch === generation) await afficherCommandes(epoch);
   });
@@ -751,8 +891,10 @@ $("revision-adresse").addEventListener("input", event => {
 $("saisie-pages").addEventListener("submit", event => {
   event.preventDefault();
   if (!current?.pages || busy) return;
-  for (const {titre, blocs} of current.pages) {
-    for (const champ of [titre, ...blocs.flatMap(bloc => [bloc.titre, bloc.texte])]) {
+  for (const {titre, blocs, appelAction} of current.pages) {
+    const champs = [titre, ...blocs.flatMap(bloc => [bloc.titre, bloc.texte])];
+    if (appelAction) champs.push(appelAction.champ);
+    for (const champ of champs) {
       if (champ.value.trim()) continue;
       champ.setCustomValidity("Renseignez ce champ.");
       champ.reportValidity();
@@ -760,10 +902,15 @@ $("saisie-pages").addEventListener("submit", event => {
     }
   }
   return run(async epoch => {
-    const pages = current.pages.map(({id, titre, blocs, inclureAdresse}) => {
+    const pages = current.pages.map(({id, titre, blocs, inclureAdresse, appelAction}) => {
       const contenus = blocs.map(bloc => ({titre:bloc.titre.value, texte:bloc.texte.value}));
       if (inclureAdresse?.checked) contenus.push({titre:"Adresse du commerce", texte:current.adresse});
-      return {id, titre:titre.value, blocs:contenus};
+      const page = {id, titre:titre.value, blocs:contenus};
+      if (appelAction) {
+        const {champ, ...action} = appelAction;
+        page.appel_action = {...action, texte:champ.value};
+      }
+      return page;
     });
     await show(await post("/api/executer", {action:"soumettre_contenus", commande_id:current.id,
       version_attendue:current.version, donnees:{pages}}, epoch), epoch);
@@ -935,7 +1082,7 @@ $("livrer-zip").addEventListener("click", () => run(async epoch => {
   $("livrer-zip").hidden = true;
   $("status").focus();
   const livraison_id = `livraison-${approbation.flux_sha256.slice(0,38)}`;
-  const flux = await post("/api/flux", {action:"livrer", commande_id:current.id,
+  const flux = await livrerAvecReprise({action:"livrer", commande_id:current.id,
     version_dossier:current.version, version_flux:approbation.version_flux,
     donnees:{livraison_id, archive:true}}, epoch);
   if (epoch !== generation) return;

@@ -338,7 +338,7 @@ def test_commande_decision_et_livraison_locale(racine_agence, acceptee):
         assert flux("livrer", 2, {"livraison_id": "final", "archive": True}, actor="client-a")[0] == 400
         status, delivered = flux("livrer", 2, {"livraison_id": "final", "archive": True})
         assert status == 200 and delivered["etat"] == "livre_local"
-        assert flux("livrer", 2, {"livraison_id": "final", "archive": True})[0] == 409
+        assert flux("livrer", 2, {"livraison_id": "final", "archive": True}) == (200, delivered)
         assert {entry.name for entry in deliveries.iterdir()} == {"final"}
         assert delivered["archive_disponible"] is True
         assert dossier("signaler_incident", 4, {"incident_id": "suivi", "categorie": "affichage",
@@ -501,6 +501,10 @@ def test_preparation_locale_explicite_sans_catalogue(tmp_path):
         decision = {"paquet_sha256": empreinte(attendu["manifeste"]), "avis_visuel": True, "acceptee": True}
         assert flux("decider", 4, decision, version_flux=1)[0] == 200
         assert flux("livrer", 4, {"livraison_id": "final", "archive": True}, version_flux=2)[0] == 200
+        replay_status, _, replay_body = flux("livrer", 4, {"livraison_id": "final", "archive": True}, version_flux=2)
+        assert replay_status == 200
+        assert json.loads(replay_body)["version_flux"] == 3
+        assert flux("livrer", 4, {"livraison_id": "autre", "archive": True}, version_flux=2)[0] == 409
         status, _, raw = flux("telecharger", 4, {}, actor="client-a", version_flux=3)
         assert status == 200
         with ZipFile(BytesIO(raw)) as archive:

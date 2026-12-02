@@ -156,11 +156,20 @@ def _event(action, author, state, sequence, previous=None):
             'etat': state, 'timestamp': stamp}
 
 
-def _receipt(receipt, package):
+def _origine_livraison(flux, archive):
+    return empreinte([flux['commande_id'], flux['dossier_sha256'], flux['configuration_sha256'],
+                      flux['paquet_sha256'], flux['accord'], flux['evenements'][:2], archive])
+
+
+def _receipt(receipt, package, flux):
     """Pure producer-format validation; never inspect or open the claimed path."""
     enveloppe(receipt, {'livraison', 'archive', 'manifeste_sha256'})
     base = receipt['livraison']
-    enveloppe(base, {'livraison_id', 'repertoire', 'fichiers', 'publication_effectuee'})
+    enveloppe(base, {'livraison_id', 'repertoire', 'fichiers', 'publication_effectuee'},
+              {'origine_flux_sha256'})
+    if ('origine_flux_sha256' in base
+            and base['origine_flux_sha256'] != _origine_livraison(flux, receipt['archive'] is not None)):
+        raise ContratInvalide('livraison_incoherente')
     delivery_id = identifiant(base['livraison_id'])
     location = base['repertoire']
     if (type(location) is not str or not location or location.startswith(('\\\\', '//'))
@@ -225,7 +234,7 @@ def _validate(flux, dossier):
         elif f['etat'] != 'livre_local' or accord['acceptee'] is not True:
             raise ContratInvalide('transition_invalide')
         else:
-            _receipt(f['livraison'], package)
+            _receipt(f['livraison'], package, f)
     events = f['evenements']
     if type(events) is not list or not 1 <= len(events) <= 2048 or len(events) != f['version']:
         raise ContratInvalide('historique_invalide')
@@ -302,17 +311,28 @@ def valider_flux_web(flux, dossier, auteur, paquet_sha256, avis_visuel, acceptee
 
 @_boundary
 def livrer_flux_web(flux, dossier, racine_autorisee, livraison_id, archive=False):
+    return _livrer_flux_web(flux, dossier, racine_autorisee, livraison_id, archive)
+
+
+def _livrer_flux_web(flux, dossier, racine_autorisee, livraison_id, archive, *, horodatage=None):
     f, package = _validate(flux, dossier)
     if f['etat'] != 'pret_a_livrer':
         raise ContratInvalide('transition_interdite')
     if type(archive) is not bool:
         raise ContratInvalide('archive_invalide')
     identifiant(livraison_id)
-    event = _event('livrer_flux_web', 'systeme', 'livre_local', 3,
-                   f['evenements'][-1]['timestamp'])
-    receipt = livrer_paquet_web(package, racine_autorisee, livraison_id, archive=archive)
+    precedent = f['evenements'][-1]['timestamp']
+    if horodatage is None:
+        event = _event('livrer_flux_web', 'systeme', 'livre_local', 3, precedent)
+    else:
+        if _timestamp(horodatage) < _timestamp(precedent):
+            raise ContratInvalide('horloge_incoherente')
+        event = {'sequence': 3, 'action': 'livrer_flux_web', 'auteur': 'systeme',
+                 'etat': 'livre_local', 'timestamp': horodatage}
+    receipt = livrer_paquet_web(package, racine_autorisee, livraison_id, archive=archive,
+                                origine_flux_sha256=_origine_livraison(f, archive))
     verifier_livraison_web(receipt, racine_autorisee)
-    _receipt(receipt, package)
+    _receipt(receipt, package, f)
     f['livraison'] = _copy(receipt)
     f['etat'], f['version'] = 'livre_local', 3
     f['evenements'].append(event)

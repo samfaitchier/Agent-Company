@@ -37,6 +37,10 @@ def _faits(brief):
     valeurs = [("nom", "nom", brief.nom), ("type_commerce", "type_commerce", brief.type_commerce),
                ("ambiance", "ambiance", brief.ambiance)]
     valeurs += [(f"offre_{i}", "offre", v) for i, v in enumerate(brief.offres)]
+    valeurs += [(f"detail_offre_{i}_{j}", "detail_offre", detail)
+                for i, groupe in enumerate(brief.details_offres) for j, detail in enumerate(groupe)]
+    valeurs += [(f"detail_accueil_{i}", "detail_accueil", detail)
+                for i, detail in enumerate(brief.details_accueil)]
     return tuple(FaitAutorise(i, p, v, "texte", "brief_client_declare",
                              "declare_non_verifie_independamment", brief.empreinte(), brief.empreinte())
                  for i, p, v in valeurs)
